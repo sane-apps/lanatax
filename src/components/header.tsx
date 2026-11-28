@@ -35,6 +35,7 @@ export function Header() {
             href="https://github.com/sponsors/MrSaneApps"
             target="_blank"
             rel="noopener noreferrer"
+            aria-label="Donate to SaneApps on GitHub Sponsors"
             className="flex items-center gap-[8px] rounded-lg bg-white/5 px-[13px] py-[8px] text-sm font-medium text-white transition-all hover:bg-white/10"
           >
             <Heart className="h-4 w-4 text-[#ea4aaa]" />
