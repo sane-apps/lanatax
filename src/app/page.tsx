@@ -14,7 +14,6 @@ import { Footer } from "@/components/footer";
 import { EmptyState } from "@/components/empty-state";
 import { HowItWorks } from "@/components/how-it-works";
 import { SaneAppsShowcase } from "@/components/saneapps-showcase";
-import { Testimonials } from "@/components/testimonials";
 import { FAQSection } from "@/components/faq-section";
 import { SupportSection } from "@/components/support-section";
 import { StructuredData } from "@/components/structured-data";
@@ -224,7 +223,6 @@ function HomeContent() {
         <div className="space-y-[89px] pt-[89px]">
           <HowItWorks />
           <SaneAppsShowcase />
-          <Testimonials />
           <FAQSection />
           <SupportSection />
         </div>

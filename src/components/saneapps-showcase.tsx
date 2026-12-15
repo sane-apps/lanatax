@@ -9,7 +9,7 @@ const PRODUCTS = [
     name: "SaneBar",
     icon: "/icons/sanebar-icon.png",
     url: "https://sanebar.com/?ref=lanatax",
-    description: "Hide menu bar clutter with a click. Lock sensitive icons behind Touch ID. The Bartender alternative for macOS Tahoe.",
+    description: "Hide YouTube Shorts, Reels and endless feeds in Safari on Mac, iPhone and iPad. $4.99 once on the App Store.",
   },
   {
     name: "SaneClip",
@@ -39,7 +39,7 @@ export function SaneAppsShowcase() {
           More from Sane<span className="text-[#5CE8FF]">Apps</span>
         </h2>
         <p className="text-white" style={{ fontSize: "clamp(1rem, 1.5vw, 1.2rem)", lineHeight: 1.7 }}>
-          Privacy-first tools for macOS. No telemetry. No subscriptions.
+          Privacy-first apps for Mac, iPhone and iPad. No telemetry. No subscriptions.
         </p>
       </div>
 
