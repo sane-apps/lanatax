@@ -4,6 +4,8 @@ import { test } from "node:test";
 import { PublicKey } from "@solana/web3.js";
 import Papa from "papaparse";
 import { generateCsv } from "../src/lib/csv";
+import { transactionsIn } from "../src/lib/history";
+import { readFileSync } from "node:fs";
 import { estimateMissingDates, fetchAllTransactions, fetchFailedTransactions, slim } from "../src/lib/helius";
 import { decimalString } from "../src/lib/movements";
 import { getSOLPrice, readPriceFile } from "../src/lib/prices";
@@ -418,6 +420,38 @@ test("the price file gives each day its own close and never a neighbour's", () =
   assert.equal(at("2024-02-29T00:00:00Z"), null);
   assert.equal(at("2024-03-01T12:00:00Z"), 12);
   assert.equal(at("2024-03-02T00:00:00Z"), null);
+});
+
+test("yearly CSV purchases and sales reconcile across UTC midnight, gaps and row rounding", () => {
+  const closes = readPriceFile(JSON.parse(readFileSync("public/sol-prices.json", "utf8")));
+  const swap = (date: string, sign = 1) =>
+    tx([sol(ME, -sign * 1e9 - 5000), token(ME, COIN, String(sign * 1000000))],
+      { type: "SWAP", timestamp: Date.parse(date) / 1000 });
+  const transactions = [
+    swap("2026-01-01T00:00:00Z", -1),
+    swap("2025-12-31T23:59:59Z"),
+    swap("2025-05-04T03:00:00Z"),
+    swap("2025-01-19T12:00:00Z"),
+    swap("2025-01-01T00:00:01Z"),
+    swap("2025-01-01T00:00:00Z", -1),
+    swap("2024-12-31T23:59:59Z"),
+  ];
+  const history = { transactions, wallet: ME, complete: true, missingFailedFees: false };
+  const check = (choice: number | "all", expected: number, missing: number) => {
+    const events = mapTransactionsToTaxEvents(transactionsIn(history, choice), ME, new Map(), closes, transactions);
+    const rows = csvRows(events);
+    const totals = sumTrades(events);
+    for (const column of ["Purchase Cost (USD)", "Proceeds (USD)"]) {
+      const cents = rows.reduce((n, r) => n + (r[column] === "N/A" ? 0 : Math.round(Number(r[column]) * 100)), 0);
+      assert.equal(cents / 100, expected);
+    }
+    assert.deepEqual([totals.paid, totals.received, totals.unpriced], [expected, expected, missing]);
+    assert.ok(rows.filter((r) => r.Type === "SELL").every((r) => r["Purchase Cost (USD)"] === "N/A"));
+    assert.ok(rows.filter((r) => r.Type === "BUY").every((r) => r["Proceeds (USD)"] === "N/A"));
+    return rows;
+  };
+  const years = [...check(2024, 188.91, 0), ...check(2025, 512.11, 4), ...check(2026, 126.82, 0)];
+  assert.deepEqual(years, check("all", 827.84, 4));
 });
 
 test("a fee taken out of a burn refund is its own payment", () => {

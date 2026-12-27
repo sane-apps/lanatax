@@ -22,7 +22,7 @@ export function StatsCards({ transactions, events }: StatsCardsProps) {
     },
     {
       label: "Fees You Paid",
-      value: `${stats.totalFees.toFixed(4)} SOL`,
+      value: `${stats.totalFees.toLocaleString("en-US", { maximumFractionDigits: 9 })} SOL`,
       icon: Coins,
       color: "#06B6D4",
     },

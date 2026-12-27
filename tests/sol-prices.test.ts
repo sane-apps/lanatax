@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agreed, checked, closeOf, tradesIn } from "../scripts/sol-prices.mjs";
+import { readFileSync } from "node:fs";
+import { agreed, checked, closeOf, poolClose, tradesIn } from "../scripts/sol-prices.mjs";
+import { readPriceFile } from "../src/lib/prices";
 
 const SOL = "So11111111111111111111111111111111111111112";
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -39,4 +41,40 @@ test("a day is not added without a second pool and an outside rate that agree", 
   for (const rate of [undefined, 0, NaN, 80]) assert.throws(() => checked(100, rate, "day"), /not added/);
   assert.match(checked(100, undefined, "day", 90), /11.1% from the close before/);
   assert.throws(() => checked(100, undefined, "day", 80), /not added/);
+});
+
+test("the bundled history has aligned UTC dates, real closes and explicit gaps", () => {
+  const file = JSON.parse(readFileSync("public/sol-prices.json", "utf8"));
+  const prices = readPriceFile(file);
+  const last = Date.parse(file.start) + (file.prices.length - 1) * 86_400_000;
+  assert.equal(new Date(last).toISOString().slice(0, 10), file.updated);
+  assert.equal(file.start, "2021-04-20");
+  assert.ok(file.updated >= "2026-12-26");
+  assert.ok(file.prices.every((p: number | null) => p === null || (Number.isFinite(p) && p > 0)));
+  assert.equal(prices.get("2024-02-29"), 125.669);
+  assert.equal(prices.get("2025-01-01"), 193.815);
+  assert.equal(prices.get("2025-01-18"), 261.495);
+  assert.equal(prices.get("2025-01-19"), undefined);
+  assert.equal(prices.get("2025-01-20"), 242.002);
+  assert.equal(prices.get("2025-05-04"), undefined);
+  assert.equal(prices.get("2025-12-31"), 124.472);
+  assert.equal(prices.get("2026-12-14"), 55.867);
+  assert.equal([...prices.keys()].filter((d) => d.startsWith("2025-")).length, 363);
+});
+
+test("pricing follows the cursor but counts overlapping swaps only once", async (t) => {
+  const page = (first: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      signature: `swap${first + i}`,
+      ...swap(first + i, -1, 100),
+    }));
+  const pages = [page(1, 4), page(1, 4), page(1, 4), page(4, 12)];
+  const cursors: (string | null)[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    cursors.push(new URL(url).searchParams.get("before-signature"));
+    return Response.json(pages.shift() ?? []);
+  });
+  assert.equal(await poolClose("test", "pool", END, "fake"), null);
+  assert.equal(await poolClose("test", "pool", END, "fake"), 100);
+  assert.deepEqual(cursors, [null, "swap4", null, "swap4"]);
 });

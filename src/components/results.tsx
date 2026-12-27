@@ -12,6 +12,7 @@ import { UsdTotals } from "@/components/usd-totals";
 import { choiceCoverage, reachedBackTo, transactionsIn, yearTabs } from "@/lib/history";
 import { loadSOLPrices, type PriceMap } from "@/lib/prices";
 import { mapTransactionsToTaxEvents } from "@/lib/tax-mapper";
+import { sumTrades } from "@/lib/totals";
 import { loadTokenNames } from "@/lib/tokens";
 import type { TokenInfo, WalletHistory } from "@/lib/types";
 import { formatAddress, formatDateShort, isValidHeliusKey } from "@/lib/utils";
@@ -70,6 +71,8 @@ export function Results({ history, apiKey, choice, now, loading, onChoiceChange,
   const coverage = choiceCoverage(history, choice);
   const reached = reachedBackTo(history);
   const label = choiceLabel(choice, now);
+  const totals = useMemo(() => sumTrades(events), [events]);
+  const historyIncomplete = coverage === "partial" || history.missingFailedFees;
   const incomplete =
     coverage === "partial" && reached != null
       ? `Loading stopped at ${formatDateShort(reached)}, so earlier transactions are missing.`
@@ -78,7 +81,7 @@ export function Results({ history, apiKey, choice, now, loading, onChoiceChange,
     incomplete && `INCOMPLETE: ${incomplete}`,
     !history.complete &&
       !incomplete &&
-      "Years before this one are not loaded, so a refunded deposit can show as a transfer.",
+      "Earlier history is incomplete, so a refunded deposit can show as a transfer.",
     history.missingFailedFees && "INCOMPLETE: the fees of failed transactions could not be loaded.",
   ].filter((note): note is string => !!note);
 
@@ -119,6 +122,12 @@ export function Results({ history, apiKey, choice, now, loading, onChoiceChange,
               <strong>{label} is incomplete.</strong> {incomplete}
             </Warning>
           )}
+          {!history.complete && coverage === "full" && (
+            <Warning action="Load the rest" disabled={loading} onAction={onLoadRest}>
+              Earlier history is incomplete. A refunded deposit can appear as a transfer, and fees
+              from failed transactions are missing.
+            </Warning>
+          )}
           {history.complete && history.missingFailedFees && (
             <Warning>
               The fees of failed transactions could not be loaded, so they are missing here. Fetch
@@ -136,13 +145,15 @@ export function Results({ history, apiKey, choice, now, loading, onChoiceChange,
           ) : transactions.length > 0 ? (
             <>
               <StatsCards transactions={transactions} events={events} />
-              {prices !== undefined && <UsdTotals events={events} pricesMissing={prices === null} />}
+              {prices !== undefined && (
+                <UsdTotals totals={totals} historyIncomplete={historyIncomplete} pricesMissing={prices === null} />
+              )}
               <TxTabs
                 transactions={transactions}
                 events={events}
                 view={view}
                 onViewChange={setView}
-                file={{ choice, notes, incomplete: !!incomplete, now }}
+                file={{ choice, notes, incomplete: historyIncomplete || totals.unpriced > 0, now }}
                 ready={prices !== undefined}
               />
               <Disclaimer />

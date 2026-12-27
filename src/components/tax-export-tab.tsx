@@ -4,7 +4,10 @@ import { useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Download, Heart } from "lucide-react";
+import { Download, Heart, X } from "lucide-react";
+import { useSavedString } from "@/hooks/use-local-storage";
+import { exportNotice } from "@/lib/export-notice";
+import { usdAmount } from "@/lib/totals";
 import { type CsvFile, csvFileName, downloadCsv } from "@/lib/csv";
 import { TAX_TYPE_LABELS } from "@/lib/constants";
 import { formatAmount, formatDateShort } from "@/lib/utils";
@@ -23,6 +26,8 @@ export function TaxExportTab({
   file,
   ready,
 }: TaxExportTabProps) {
+  const notice = exportNotice(file.now);
+  const [dismissed, dismiss] = useSavedString("lanatax_export_notice");
   const preview = useMemo(() => events.filter((e) => !e.flag).slice(0, 10), [events]);
 
   const typeSummary = useMemo(() => {
@@ -35,6 +40,19 @@ export function TaxExportTab({
 
   return (
     <div className="space-y-[21px]">
+      {notice && notice !== dismissed && (
+        <aside className="flex items-center gap-2 rounded-lg bg-cyan-400/10 pl-3 text-sm text-white">
+          <p className="flex-1 py-2">{notice}</p>
+          <button
+            type="button"
+            aria-label="Dismiss export notice"
+            className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg hover:bg-white/10"
+            onClick={() => dismiss(notice)}
+          >
+            <X aria-hidden className="size-4" />
+          </button>
+        </aside>
+      )}
       {/* Summary */}
       <Card className="glass-card animate-fade-in gap-0 border-0 rounded-xl py-0">
         <CardHeader className="pb-[13px] px-[21px] pt-[21px]">
@@ -73,7 +91,7 @@ export function TaxExportTab({
       {/* Preview table */}
       <Card className="glass-card animate-fade-in gap-0 border-0 rounded-xl py-0">
         <CardHeader className="pb-[13px] px-[21px] pt-[21px]">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle className="text-sm font-medium text-white/90">
               CSV Preview
             </CardTitle>
@@ -83,7 +101,21 @@ export function TaxExportTab({
           </div>
         </CardHeader>
         <CardContent className="px-[21px] pb-[21px]">
-          <div className="overflow-x-auto">
+          <ul className="divide-y divide-white/10 text-sm text-white sm:hidden">
+            {preview.map((e, i) => (
+              <li key={i} className="space-y-1 py-2">
+                <div className="flex flex-wrap justify-between gap-1">
+                  <span>{TAX_TYPE_LABELS[e.type] || e.type}</span>
+                  <span className="text-white/90">{formatDateShort(e.date.getTime() / 1000)}</span>
+                </div>
+                <div className="flex flex-wrap justify-between gap-1 [overflow-wrap:anywhere]">
+                  <span className="font-mono">{e.direction === "Out" && "-"}{formatAmount(e.amount)} {e.asset}</span>
+                  <span>{mobileAmount(e)}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden overflow-x-auto sm:block">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-white/5 text-left text-white/90">
@@ -125,13 +157,13 @@ export function TaxExportTab({
                       {formatAmount(e.amount)}
                     </td>
                     <td className="hidden py-[8px] pr-[21px] text-right font-mono text-white/90 sm:table-cell">
-                      {e.purchaseCostUsd != null ? `$${e.purchaseCostUsd.toFixed(2)}` : e.unpriced && e.direction === "In" ? "N/A" : "—"}
+                      {tradeAmount(e, "purchase")}
                     </td>
                     <td className="hidden py-[8px] pr-[21px] text-right font-mono text-white/90 sm:table-cell">
-                      {e.proceedsUsd != null ? `$${e.proceedsUsd.toFixed(2)}` : e.unpriced && e.direction === "Out" ? "N/A" : "—"}
+                      {tradeAmount(e, "sale")}
                     </td>
                     <td className="hidden py-[8px] text-right font-mono text-white/90 sm:table-cell">
-                      {e.valueUsd != null ? `$${e.valueUsd.toFixed(2)}` : "N/A"}
+                      {e.valueUsd != null ? `$${usdAmount(e.valueUsd)}` : "N/A"}
                     </td>
                   </tr>
                 ))}
@@ -151,12 +183,12 @@ export function TaxExportTab({
       <Button
         onClick={() => downloadCsv(events, file)}
         disabled={events.length === 0 || !ready}
-        className="h-[55px] w-full gap-[8px] bg-gradient-to-r from-[#0E7490] via-[#0891B2] to-[#5CE8FF] text-base font-semibold text-white hover:opacity-90 disabled:opacity-40"
+        className="h-auto min-h-[55px] w-full gap-[8px] whitespace-normal bg-gradient-to-r from-[#0E7490] via-[#0891B2] to-[#5CE8FF] text-base font-semibold text-white hover:opacity-90 disabled:opacity-40"
       >
         <Download className="h-4.5 w-4.5" />
         Download {file.incomplete && "incomplete "}CSV ({events.length.toLocaleString()} rows)
       </Button>
-      <p className="text-center text-sm text-white/90">
+      <p className="text-center text-sm text-white/90 [overflow-wrap:anywhere]">
         {csvFileName(file)}
         {file.choice !== "all" && ". For one file with everything, pick All years above."}
       </p>
@@ -177,4 +209,20 @@ export function TaxExportTab({
       </div>
     </div>
   );
+}
+
+function tradeAmount(event: TaxEvent, column: "purchase" | "sale") {
+  const amount = column === "purchase" ? event.purchaseCostUsd : event.proceedsUsd;
+  if (amount != null) return `$${usdAmount(amount)}`;
+  if (!event.unpriced) return "—";
+  const sale = event.direction === "Out" || event.type === "SALE_PROCEEDS" || event.type === "NFT_SALE";
+  return sale === (column === "sale") ? "N/A" : "—";
+}
+
+function mobileAmount(event: TaxEvent) {
+  const cost = tradeAmount(event, "purchase");
+  if (cost !== "—") return `Purchase Cost ${cost}`;
+  const proceeds = tradeAmount(event, "sale");
+  if (proceeds !== "—") return `Proceeds ${proceeds}`;
+  return event.valueUsd == null ? "Value N/A" : `Value $${usdAmount(event.valueUsd)}`;
 }

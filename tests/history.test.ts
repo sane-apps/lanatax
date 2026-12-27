@@ -7,9 +7,20 @@ import { mapTransactionsToTaxEvents } from "../src/lib/tax-mapper";
 import type { HeliusTransaction, WalletHistory } from "../src/lib/types";
 import { defaultTaxYear, pickerYears, readChoice, saveChoice } from "../src/lib/years";
 import { keep } from "../src/hooks/use-history";
+import { exportNotice } from "../src/lib/export-notice";
 
 const ME = "MeMeMeMeMeMeMeMeMeMeMeMeMeMeMeMe";
 const now = new Date("2026-12-27T12:00:00Z");
+
+test("the export reminder uses the configured UTC release day through April 30", () => {
+  const notice = (time: string) => exportNotice(new Date(time), "2027-01-04");
+  assert.equal(notice("2027-01-03T23:59:59Z"), null);
+  assert.match(notice("2027-01-04T00:00:00Z")!, /Jan 4, 2027/);
+  assert.match(notice("2027-04-30T23:59:59Z")!, /Download it again/);
+  assert.equal(notice("2027-05-01T00:00:00Z"), null);
+  assert.match(exportNotice(now, "")!, /older CSV/);
+  assert.equal(exportNotice(now, "2026-02-30"), null);
+});
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
@@ -109,6 +120,30 @@ test("cancelling keeps what arrived", async () => {
   serve(years());
   const { history, stopped } = await loadHistory(ME, "key", null, (p) => p.currentPage === 2 && controller.abort(), controller.signal);
   assert.deepEqual([history.transactions.length, history.complete, stopped], [2, false, "Loading was cancelled."]);
+});
+
+test("a repeated page keeps unique transactions and never marks the history complete", async () => {
+  const first = tx("2025-12-31T23:59:59Z", 10);
+  const second = tx("2026-01-01T00:00:01Z", 20);
+  globalThis.fetch = async () => Response.json([first, first, second]);
+  const { history, stopped } = await loadHistory(ME, "fake", null);
+  assert.match(stopped!, /repeated a page/);
+  assert.equal(history.transactions.length, 2);
+  assert.equal(choiceCoverage(history, 2025), "partial");
+  assert.equal(choiceCoverage(history, 2026), "partial");
+});
+
+test("a repeated fee page marks the fees missing even when ordinary history is complete", async () => {
+  const one = tx("2025-06-01T12:00:00Z", 10);
+  let read = false;
+  globalThis.fetch = async (_, init) => {
+    if (init?.method === "POST") return Response.json({ result: [{ signature: "one", err: null }] });
+    if (read) return Response.json([]);
+    read = true;
+    return Response.json([one]);
+  };
+  const { history } = await loadHistory(ME, "fake", null);
+  assert.deepEqual([history.complete, history.missingFailedFees], [true, true]);
 });
 
 test("another wallet's part-loaded history is never carried on", async () => {

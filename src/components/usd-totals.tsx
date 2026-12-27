@@ -1,12 +1,17 @@
 import { Card, CardContent } from "@/components/ui/card";
-import { sumTrades } from "@/lib/totals";
-import type { TaxEvent } from "@/lib/types";
+import type { sumTrades } from "@/lib/totals";
 
 const usd = (value: number) => value.toLocaleString("en-US", { style: "currency", currency: "USD" });
 
-export function UsdTotals({ events, pricesMissing }: { events: TaxEvent[]; pricesMissing: boolean }) {
-  const { paid, received, trades, unpriced } = sumTrades(events);
-  const incomplete = unpriced > 0;
+interface UsdTotalsProps {
+  totals: ReturnType<typeof sumTrades>;
+  pricesMissing: boolean;
+  historyIncomplete: boolean;
+}
+
+export function UsdTotals({ totals, pricesMissing, historyIncomplete }: UsdTotalsProps) {
+  const { paid, received, trades, unpriced, noValue } = totals;
+  const incomplete = unpriced > 0 || historyIncomplete;
   const total = (value: number) => (trades === 0 && incomplete ? "N/A" : usd(value));
 
   return (
@@ -26,10 +31,16 @@ export function UsdTotals({ events, pricesMissing }: { events: TaxEvent[]; price
             </div>
           ))}
         </div>
-        {incomplete && (
+        {unpriced > 0 && (
           <p className="rounded-lg border border-amber-400/20 bg-amber-400/5 px-[13px] py-[8px] text-white">
             {unpriced.toLocaleString()} buy or sell {unpriced === 1 ? "row has" : "rows have"} no price and{" "}
             {unpriced === 1 ? "shows" : "show"} N/A. These totals leave {unpriced === 1 ? "it" : "them"} out.
+          </p>
+        )}
+        {noValue > 0 && (
+          <p>
+            {noValue.toLocaleString()} other {noValue === 1 ? "row has" : "rows have"} no USD value
+            because the token or day has no price. The CSV shows N/A.
           </p>
         )}
         {pricesMissing && (

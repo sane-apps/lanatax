@@ -58,6 +58,7 @@ export function TxTabs({
 
       <TabsContent value="timeline" className="mt-0">
         <TimelineTab
+          key={file.choice}
           transactions={transactions}
           events={events}
         />

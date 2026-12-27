@@ -1,14 +1,11 @@
 import Papa from "papaparse";
 import type { TaxEvent } from "./types";
 import { cleanText } from "./utils";
-import { sumTrades } from "./totals";
+import { sumTrades, usdAmount } from "./totals";
 import { choiceLabel, type YearChoice } from "./years";
 
-/** Cents, with more digits under a dollar so that many small fees still add up. */
 function usd(value: number | null): string {
-  if (value == null) return "N/A";
-  if (value >= 1) return (Math.round((value + 1e-9) * 100) / 100).toFixed(2);
-  return value.toFixed(6).replace(/0{1,4}$/, "");
+  return value == null ? "N/A" : usdAmount(value);
 }
 
 function header(events: TaxEvent[], notes: string[]): string {

@@ -13,7 +13,11 @@ const EDGE_SLACK_SECONDS = 3600;
 
 /** How far back the history goes, in seconds. Null when nothing is loaded. */
 export function reachedBackTo(history: WalletHistory): number | null {
-  return history.transactions.at(-1)?.timestamp ?? null;
+  // Preserve the API cursor order for resuming, even when block times reverse.
+  return history.transactions.reduce<number | null>(
+    (oldest, tx) => oldest == null || tx.timestamp < oldest ? tx.timestamp : oldest,
+    null
+  );
 }
 
 export function yearCoverage(history: WalletHistory, year: number): Coverage {

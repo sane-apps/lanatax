@@ -86,7 +86,7 @@ export function TimelineTab({ transactions, events }: TimelineTabProps) {
           <Input
             type="search"
             aria-label="Search transactions"
-            placeholder="Search by token, type or transaction ID"
+            placeholder="Search by token, type or ID"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="h-11 border-white/8 bg-white/5 pl-9 text-white placeholder:text-white/80"

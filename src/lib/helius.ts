@@ -52,11 +52,13 @@ export async function fetchAllTransactions(
     // The API says to go on until a page is empty, a short page is not the end.
     if (transactions.length === 0) break;
 
-    const fresh = transactions.filter((tx) => !seen.has(tx.signature)).map((tx) => slim(tx, wallet));
-    for (const tx of estimateMissingDates(fresh)) {
+    const fresh = transactions.filter((tx) => {
+      if (seen.has(tx.signature)) return false;
       seen.add(tx.signature);
-      into.push(tx);
-    }
+      return true;
+    });
+    if (!fresh.length) throw new HeliusFetchError("Helius repeated a page. Load the rest to try again.");
+    into.push(...estimateMissingDates(fresh.map((tx) => slim(tx, wallet))));
     page++;
 
     onProgress?.({
@@ -65,9 +67,7 @@ export async function fetchAllTransactions(
       reached: into.at(-1)?.timestamp,
     });
 
-    const oldest = transactions[transactions.length - 1].signature;
-    if (oldest === lastSignature) break;
-    lastSignature = oldest;
+    lastSignature = fresh[fresh.length - 1].signature;
 
     // Inter-page delay to avoid 403 bans from rapid pagination
     await sleep(500, signal);
@@ -168,15 +168,22 @@ export async function fetchFailedTransactions(
   signal?: AbortSignal
 ): Promise<HeliusTransaction[]> {
   const failed: string[] = [];
+  const seen = new Set<string>();
   let before: string | undefined;
   while (true) {
     const page = await rpc<SignatureInfo[]>(apiKey, "getSignaturesForAddress", [
       wallet,
       { limit: SIGNATURES_PER_PAGE, ...(before && { before }) },
     ], signal);
-    failed.push(...page.filter((s) => s.err != null).map((s) => s.signature));
-    if (page.length === 0 || page[page.length - 1].signature === before) break;
-    before = page[page.length - 1].signature;
+    if (page.length === 0) break;
+    const previous = before;
+    for (const { signature, err } of page) {
+      if (seen.has(signature)) continue;
+      seen.add(signature);
+      if (err != null) failed.push(signature);
+      before = signature;
+    }
+    if (before === previous) throw new HeliusFetchError("Helius repeated a page of transaction fees.");
   }
 
   const paid: HeliusTransaction[] = [];

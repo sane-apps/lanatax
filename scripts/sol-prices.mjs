@@ -1,4 +1,4 @@
-// Adds the missing days, up to yesterday (UTC), to public/sol-prices.json.
+// Appends days through yesterday (UTC). Historical gaps stay null.
 //
 //   HELIUS_API_KEY=... node scripts/sol-prices.mjs
 //
@@ -7,7 +7,7 @@
 // UTC, all within the last 30 minutes, in the first pool below that has at
 // least 8 of them. A second pool must agree within 1%, and an outside rate must
 // be near, or the day is not added. No exchange or price site's data is
-// published. One day costs two or three Helius calls (100 credits each).
+// published. One day usually costs two or three Helius calls (100 credits each).
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -24,6 +24,7 @@ const POOLS_AGREE = 0.01;
 const WINDOW = 30 * 60;
 const FEWEST = 8;
 const LATEST = 15;
+const MOST_PAGES = 8;
 // Public-domain (CC0) daily rates, used only to catch a wrong close. They are
 // taken some time after midnight, so they can honestly differ by a few percent.
 const CHECK_LIMIT = 0.08;
@@ -79,14 +80,37 @@ async function getJson(url, tries = 6) {
   }
 }
 
+/** Reads back from midnight until there are enough trades. Many records are not trades. */
+export async function poolClose(pool, vaultOwner, end, key) {
+  const trades = [];
+  const seen = new Set();
+  let before = "";
+  for (let page = 0; page < MOST_PAGES; page++) {
+    const found = await getJson(
+      `https://api.helius.xyz/v0/addresses/${pool}/transactions?api-key=${key}&limit=100&lt-time=${end}${before}`
+    );
+    if (!found?.length) break;
+    // A repeated cursor or overlapping page must never count a trade twice.
+    const fresh = found.filter(({ signature }) => {
+      if (!signature || seen.has(signature)) return false;
+      seen.add(signature);
+      return true;
+    });
+    if (!fresh.length) break;
+    trades.push(...tradesIn(fresh, vaultOwner, end));
+    const oldest = found.at(-1);
+    if (!oldest.signature || trades.length >= LATEST || end - oldest.timestamp > WINDOW || page + 1 === MOST_PAGES) break;
+    before = `&before-signature=${oldest.signature}`;
+    await wait(600);
+  }
+  return closeOf(trades);
+}
+
 async function dayClose(day, key) {
   const end = day / 1000 + 86_400;
   const closes = [];
   for (const [pool, vaultOwner] of POOLS) {
-    const found = await getJson(
-      `https://api.helius.xyz/v0/addresses/${pool}/transactions?api-key=${key}&limit=100&lt-time=${end}`
-    );
-    const close = closeOf(tradesIn(found ?? [], vaultOwner, end));
+    const close = await poolClose(pool, vaultOwner, end, key);
     if (close != null) closes.push(close);
     if (closes.length === 2) break;
     await wait(600);
