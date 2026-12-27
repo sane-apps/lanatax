@@ -270,7 +270,7 @@ function flagFor(
 
 /** "NFT_CANCEL_LISTING" becomes "NFT cancel listing". */
 export function readableType(type: string): string {
-  if (type === "UNKNOWN") return "Unrecognised transaction";
+  if (type === "UNKNOWN") return "Unrecognized transaction";
   const words = type.toLowerCase().replaceAll("_", " ").replace(/\bnft\b/g, "NFT").replace(/\bsol\b/g, "SOL");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
