@@ -69,7 +69,6 @@ export function StatsCards({ transactions }: StatsCardsProps) {
 function computeStats(transactions: HeliusTransaction[]): WalletStats {
   const mints = new Set<string>();
   const typeDistribution: Record<string, number> = {};
-  const monthMap: Record<string, number> = {};
   let totalFees = 0;
 
   for (const tx of transactions) {
@@ -80,21 +79,12 @@ function computeStats(transactions: HeliusTransaction[]): WalletStats {
     for (const tt of tx.tokenTransfers) {
       mints.add(tt.mint);
     }
-
-    const d = new Date(tx.timestamp * 1000);
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-    monthMap[key] = (monthMap[key] || 0) + 1;
   }
-
-  const volumeByMonth = Object.entries(monthMap)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([month, count]) => ({ month, count }));
 
   return {
     totalTransactions: transactions.length,
     totalFees,
     uniqueTokens: mints.size,
     typeDistribution,
-    volumeByMonth,
   };
 }

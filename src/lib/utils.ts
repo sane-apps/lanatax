@@ -1,6 +1,5 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { format } from "date-fns";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -31,12 +30,20 @@ export function formatTokenAmount(amount: number, decimals: number): string {
   });
 }
 
-export function formatDate(timestamp: number): string {
-  return format(new Date(timestamp * 1000), "MMM d, yyyy HH:mm");
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// Dates are always shown in UTC, the same clock that decides the tax year.
+export function formatDateShort(timestamp: number): string {
+  const d = new Date(timestamp * 1000);
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
 }
 
-export function formatDateShort(timestamp: number): string {
-  return format(new Date(timestamp * 1000), "MMM d, yyyy");
+export function formatDate(timestamp: number): string {
+  return `${formatDateShort(timestamp)} ${new Date(timestamp * 1000).toISOString().slice(11, 16)} UTC`;
+}
+
+export function monthKey(timestamp: number): string {
+  return new Date(timestamp * 1000).toISOString().slice(0, 7);
 }
 
 export async function copyToClipboard(text: string): Promise<boolean> {

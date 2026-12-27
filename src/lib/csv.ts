@@ -1,11 +1,11 @@
 import Papa from "papaparse";
-import { format } from "date-fns";
 import type { TaxEvent } from "./types";
 
 const CSV_DISCLAIMER = [
   "# LanaTax Export - FOR INFORMATIONAL PURPOSES ONLY",
   "# This is NOT tax advice. Consult a qualified tax professional.",
   "# Generated: " + new Date().toISOString(),
+  "# All dates and times are UTC.",
   "",
 ].join("\n");
 
@@ -23,7 +23,7 @@ interface CsvRow {
 
 export function generateCsv(events: TaxEvent[]): string {
   const rows: CsvRow[] = events.map((e) => ({
-    Date: format(e.date, "yyyy-MM-dd HH:mm:ss"),
+    Date: e.date.toISOString().slice(0, 19).replace("T", " "),
     Type: e.type,
     Asset: e.asset,
     Amount: String(e.amount),
@@ -44,7 +44,7 @@ export function downloadCsv(events: TaxEvent[], filename?: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = filename ?? `lanatax-export-${format(new Date(), "yyyy-MM-dd")}.csv`;
+  link.download = filename ?? `lanatax-export-${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

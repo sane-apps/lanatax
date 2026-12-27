@@ -15,6 +15,7 @@ import {
 } from "recharts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { TX_TYPE_COLORS } from "@/lib/constants";
+import { monthlyCounts } from "@/lib/months";
 import type { HeliusTransaction } from "@/lib/types";
 
 interface OverviewTabProps {
@@ -36,17 +37,7 @@ export function OverviewTab({ transactions }: OverviewTabProps) {
       .sort((a, b) => b.value - a.value);
   }, [transactions]);
 
-  const volumeData = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const tx of transactions) {
-      const d = new Date(tx.timestamp * 1000);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-      map[key] = (map[key] || 0) + 1;
-    }
-    return Object.entries(map)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([month, count]) => ({ month, count }));
-  }, [transactions]);
+  const volumeData = useMemo(() => monthlyCounts(transactions, new Date()), [transactions]);
 
   return (
     <div className="grid gap-[21px] lg:grid-cols-2">

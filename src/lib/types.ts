@@ -159,5 +159,4 @@ export interface WalletStats {
   totalFees: number;
   uniqueTokens: number;
   typeDistribution: Record<string, number>;
-  volumeByMonth: { month: string; count: number }[];
 }
