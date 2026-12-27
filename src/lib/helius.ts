@@ -1,9 +1,16 @@
-import { HELIUS_API_BASE, HELIUS_PAGE_LIMIT } from "./constants";
+import { HELIUS_API_BASE, HELIUS_PAGE_LIMIT, HELIUS_RPC_BASE } from "./constants";
 import type { HeliusTransaction } from "./types";
 
-interface FetchProgress {
+const SIGNATURES_PER_PAGE = 1000;
+// Helius allows 10 of these a second on the free plan.
+const FAILED_AT_ONCE = 5;
+const FAILED_PAUSE_MS = 600;
+
+export interface FetchProgress {
   loaded: number;
   currentPage: number;
+  /** Set while the fees of failed transactions are being read. */
+  failed?: { done: number; total: number };
 }
 
 export class HeliusFetchError extends Error {
@@ -23,6 +30,7 @@ export async function fetchAllTransactions(
   signal?: AbortSignal
 ): Promise<HeliusTransaction[]> {
   const allTransactions: HeliusTransaction[] = [];
+  const seen = new Set<string>();
   let lastSignature: string | undefined;
   let page = 0;
 
@@ -34,7 +42,14 @@ export async function fetchAllTransactions(
     const url = buildUrl(wallet, apiKey, lastSignature);
     const transactions = await fetchPage(url, signal);
 
-    allTransactions.push(...transactions);
+    // The API says to go on until a page is empty, a short page is not the end.
+    if (transactions.length === 0) break;
+
+    for (const tx of transactions) {
+      if (seen.has(tx.signature)) continue;
+      seen.add(tx.signature);
+      allTransactions.push(slim(tx, wallet));
+    }
     page++;
 
     onProgress?.({
@@ -42,17 +57,168 @@ export async function fetchAllTransactions(
       currentPage: page,
     });
 
-    if (transactions.length < HELIUS_PAGE_LIMIT) {
-      break;
-    }
-
-    lastSignature = transactions[transactions.length - 1].signature;
+    const oldest = transactions[transactions.length - 1].signature;
+    if (oldest === lastSignature) break;
+    lastSignature = oldest;
 
     // Inter-page delay to avoid 403 bans from rapid pagination
     await sleep(500, signal);
   }
 
   return allTransactions;
+}
+
+/** Keep only what concerns this wallet, so that more history fits in the browser's storage. */
+export function slim(tx: HeliusTransaction, wallet: string): HeliusTransaction {
+  const { nft, compressed } = tx.events ?? {};
+  // Accounts of others matter only as deposits this wallet paid or got back,
+  // or in a sale, where the NFT can leave an account the marketplace controls.
+  const accountData = (tx.accountData ?? []).filter(
+    (a) =>
+      a.account === wallet ||
+      a.tokenBalanceChanges?.some((c) => c.userAccount === wallet) ||
+      tx.type === "NFT_SALE" ||
+      a.nativeBalanceChange !== 0
+  ).map((a) => ({
+    ...a,
+    tokenBalanceChanges: (a.tokenBalanceChanges ?? []).filter(
+      (c) => c.userAccount === wallet || tx.type === "NFT_SALE"
+    ),
+  }));
+  const mints = new Set(accountData.flatMap((a) => a.tokenBalanceChanges.map((c) => c.mint)));
+  return {
+    signature: tx.signature,
+    description: tx.description,
+    type: tx.type,
+    source: tx.source,
+    fee: tx.fee,
+    feePayer: tx.feePayer,
+    slot: tx.slot,
+    timestamp: tx.timestamp,
+    transactionError: tx.transactionError,
+    tokenTransfers: (tx.tokenTransfers ?? []).filter((t) => mints.has(t.mint)).map((t) => ({
+      fromUserAccount: t.fromUserAccount,
+      toUserAccount: t.toUserAccount,
+      mint: t.mint,
+      tokenStandard: t.tokenStandard,
+    })),
+    accountData,
+    events: {
+      ...(nft && { nft: { seller: nft.seller, buyer: nft.buyer, amount: nft.amount, nfts: nft.nfts } }),
+      ...(compressed && {
+        compressed: compressed.map((c) => ({
+          type: c.type,
+          assetId: c.assetId,
+          newLeafOwner: c.newLeafOwner,
+          oldLeafOwner: c.oldLeafOwner,
+          oldLeafDelegate: c.oldLeafDelegate,
+          metadata: c.metadata && { name: c.metadata.name },
+        })),
+      }),
+    },
+  };
+}
+
+interface SignatureInfo {
+  signature: string;
+  err: unknown;
+}
+
+interface RawTransaction {
+  slot: number;
+  blockTime: number | null;
+  meta: { fee: number; preBalances: number[]; postBalances: number[] };
+  transaction: { message: { accountKeys: string[] } };
+}
+
+/**
+ * Transactions that failed still cost a network fee, and the history above
+ * leaves them out. Returns the ones that this wallet paid for.
+ */
+export async function fetchFailedTransactions(
+  wallet: string,
+  apiKey: string,
+  onProgress?: (done: number, total: number) => void,
+  signal?: AbortSignal
+): Promise<HeliusTransaction[]> {
+  const failed: string[] = [];
+  let before: string | undefined;
+  while (true) {
+    const page = await rpc<SignatureInfo[]>(apiKey, "getSignaturesForAddress", [
+      wallet,
+      { limit: SIGNATURES_PER_PAGE, ...(before && { before }) },
+    ], signal);
+    failed.push(...page.filter((s) => s.err != null).map((s) => s.signature));
+    if (page.length === 0 || page[page.length - 1].signature === before) break;
+    before = page[page.length - 1].signature;
+  }
+
+  const paid: HeliusTransaction[] = [];
+  for (let i = 0; i < failed.length; i += FAILED_AT_ONCE) {
+    onProgress?.(i, failed.length);
+    if (i > 0) await sleep(FAILED_PAUSE_MS, signal);
+    const group = failed.slice(i, i + FAILED_AT_ONCE);
+    const found = await Promise.all(
+      group.map((signature) =>
+        rpc<RawTransaction | null>(apiKey, "getTransaction", [
+          signature,
+          { encoding: "json", maxSupportedTransactionVersion: 0 },
+        ], signal)
+      )
+    );
+    found.forEach((tx, n) => {
+      if (!tx || tx.blockTime == null) {
+        throw new HeliusFetchError("A failed transaction could not be read.");
+      }
+      if (tx.transaction.message.accountKeys[0] !== wallet) return;
+      paid.push({
+        signature: group[n],
+        description: "Failed transaction",
+        type: "FAILED",
+        source: "",
+        fee: tx.meta.fee,
+        feePayer: wallet,
+        slot: tx.slot,
+        timestamp: tx.blockTime,
+        transactionError: "failed",
+        tokenTransfers: [],
+        accountData: [
+          {
+            account: wallet,
+            nativeBalanceChange: tx.meta.postBalances[0] - tx.meta.preBalances[0],
+            tokenBalanceChanges: [],
+          },
+        ],
+        events: {},
+      });
+    });
+  }
+  return paid;
+}
+
+async function rpc<T>(
+  apiKey: string,
+  method: string,
+  params: unknown[],
+  signal?: AbortSignal
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(`${HELIUS_RPC_BASE}/?api-key=${encodeURIComponent(apiKey)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      referrerPolicy: "no-referrer",
+      signal,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    if ((res.status === 429 || res.status >= 500) && attempt < 5) {
+      await sleep(Math.pow(2, attempt) * 1000, signal);
+      continue;
+    }
+    if (!res.ok) throw new HeliusFetchError(`Helius error ${res.status}`, res.status);
+    const data = await res.json();
+    if (data.error) throw new HeliusFetchError(data.error.message);
+    return data.result as T;
+  }
 }
 
 function buildUrl(
@@ -63,9 +229,11 @@ function buildUrl(
   const params = new URLSearchParams({
     "api-key": apiKey,
     limit: String(HELIUS_PAGE_LIMIT),
+    // Without this, tokens sent to the wallet by others are left out.
+    "token-accounts": "balanceChanged",
   });
   if (before) {
-    params.set("before", before);
+    params.set("before-signature", before);
   }
   return `${HELIUS_API_BASE}/addresses/${wallet}/transactions?${params}`;
 }

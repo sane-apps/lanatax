@@ -3,24 +3,25 @@
 import { useMemo } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { ArrowDownUp, Coins, Hash, Layers } from "lucide-react";
-import type { HeliusTransaction, WalletStats } from "@/lib/types";
+import type { HeliusTransaction, TaxEvent } from "@/lib/types";
 
 interface StatsCardsProps {
   transactions: HeliusTransaction[];
+  events: TaxEvent[];
 }
 
-export function StatsCards({ transactions }: StatsCardsProps) {
-  const stats = useMemo(() => computeStats(transactions), [transactions]);
+export function StatsCards({ transactions, events }: StatsCardsProps) {
+  const stats = useMemo(() => computeStats(transactions, events), [transactions, events]);
 
   const cards = [
     {
       label: "Total Transactions",
-      value: stats.totalTransactions.toLocaleString(),
+      value: transactions.length.toLocaleString(),
       icon: Hash,
       color: "#06B6D4",
     },
     {
-      label: "Total Fees",
+      label: "Fees You Paid",
       value: `${stats.totalFees.toFixed(4)} SOL`,
       icon: Coins,
       color: "#06B6D4",
@@ -33,7 +34,7 @@ export function StatsCards({ transactions }: StatsCardsProps) {
     },
     {
       label: "Tx Types",
-      value: Object.keys(stats.typeDistribution).length.toLocaleString(),
+      value: stats.types.toLocaleString(),
       icon: ArrowDownUp,
       color: "#FFD700",
     },
@@ -66,25 +67,10 @@ export function StatsCards({ transactions }: StatsCardsProps) {
   );
 }
 
-function computeStats(transactions: HeliusTransaction[]): WalletStats {
-  const mints = new Set<string>();
-  const typeDistribution: Record<string, number> = {};
-  let totalFees = 0;
-
-  for (const tx of transactions) {
-    totalFees += tx.fee / 1e9;
-
-    typeDistribution[tx.type] = (typeDistribution[tx.type] || 0) + 1;
-
-    for (const tt of tx.tokenTransfers) {
-      mints.add(tt.mint);
-    }
-  }
-
+function computeStats(transactions: HeliusTransaction[], events: TaxEvent[]) {
   return {
-    totalTransactions: transactions.length,
-    totalFees,
-    uniqueTokens: mints.size,
-    typeDistribution,
+    totalFees: events.reduce((sum, e) => (e.type === "FEE" ? sum + Number(e.amount) : sum), 0),
+    uniqueTokens: new Set(events.map((e) => e.assetAddress).filter(Boolean)).size,
+    types: new Set(transactions.map((tx) => tx.type)).size,
   };
 }

@@ -5,30 +5,23 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Download, Heart } from "lucide-react";
-import { mapTransactionsToTaxEvents } from "@/lib/tax-mapper";
 import { downloadCsv } from "@/lib/csv";
 import { TAX_TYPE_LABELS } from "@/lib/constants";
-import { formatDateShort } from "@/lib/utils";
-import type { HeliusTransaction, TokenInfo } from "@/lib/types";
-import type { PriceMap } from "@/lib/prices";
+import { formatAmount, formatDateShort } from "@/lib/utils";
+import type { HeliusTransaction, TaxEvent } from "@/lib/types";
 
 interface TaxExportTabProps {
   transactions: HeliusTransaction[];
-  wallet: string;
-  tokenMap: Map<string, TokenInfo>;
-  solPrices: PriceMap;
+  events: TaxEvent[];
+  note?: string;
 }
 
 export function TaxExportTab({
   transactions,
-  wallet,
-  tokenMap,
-  solPrices,
+  events,
+  note,
 }: TaxExportTabProps) {
-  const events = useMemo(
-    () => mapTransactionsToTaxEvents(transactions, wallet, tokenMap, solPrices),
-    [transactions, wallet, tokenMap, solPrices]
-  );
+  const preview = useMemo(() => events.filter((e) => !e.flag).slice(0, 10), [events]);
 
   const typeSummary = useMemo(() => {
     const map: Record<string, number> = {};
@@ -104,11 +97,14 @@ export function TaxExportTab({
                     Proceeds
                     <span className="ml-1 cursor-help text-[#06B6D4]">&#9432;</span>
                   </th>
-                  <th className="pb-[8px] text-right">Fee (SOL)</th>
+                  <th className="hidden pb-[8px] text-right sm:table-cell" title="Estimated market value on that day">
+                    Value
+                    <span className="ml-1 cursor-help text-[#06B6D4]">&#9432;</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {events.slice(0, 10).map((e, i) => (
+                {preview.map((e, i) => (
                   <tr
                     key={i}
                     className="border-b border-white/[0.03] text-white/90"
@@ -123,9 +119,8 @@ export function TaxExportTab({
                     </td>
                     <td className="py-[8px] pr-[21px] text-white">{e.asset}</td>
                     <td className="py-[8px] pr-[21px] text-right font-mono text-white">
-                      {e.amount.toLocaleString(undefined, {
-                        maximumFractionDigits: 6,
-                      })}
+                      {e.direction === "Out" && "-"}
+                      {formatAmount(e.amount)}
                     </td>
                     <td className="hidden py-[8px] pr-[21px] text-right font-mono text-white/90 sm:table-cell">
                       {e.costBasisUsd != null ? `$${e.costBasisUsd.toFixed(2)}` : "—"}
@@ -133,8 +128,8 @@ export function TaxExportTab({
                     <td className="hidden py-[8px] pr-[21px] text-right font-mono text-white/90 sm:table-cell">
                       {e.proceedsUsd != null ? `$${e.proceedsUsd.toFixed(2)}` : "—"}
                     </td>
-                    <td className="py-[8px] text-right font-mono text-white">
-                      {e.feeSOL.toFixed(6)}
+                    <td className="hidden py-[8px] text-right font-mono text-white/90 sm:table-cell">
+                      {e.valueUsd != null ? `$${e.valueUsd.toFixed(2)}` : "—"}
                     </td>
                   </tr>
                 ))}
@@ -142,9 +137,9 @@ export function TaxExportTab({
             </table>
           </div>
 
-          {events.length > 10 && (
+          {events.length > preview.length && (
             <p className="mt-[13px] text-sm text-white">
-              Showing 10 of {events.length} events...
+              Showing {preview.length} of {events.length} events. All of them are in the CSV.
             </p>
           )}
         </CardContent>
@@ -152,7 +147,7 @@ export function TaxExportTab({
 
       {/* Download button — always available */}
       <Button
-        onClick={() => downloadCsv(events)}
+        onClick={() => downloadCsv(events, note)}
         disabled={events.length === 0}
         className="h-[55px] w-full gap-[8px] bg-gradient-to-r from-[#0E7490] via-[#0891B2] to-[#5CE8FF] text-base font-semibold text-white hover:opacity-90 disabled:opacity-40"
       >

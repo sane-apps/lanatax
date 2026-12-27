@@ -10,24 +10,15 @@ export function formatAddress(address: string, chars = 4): string {
   return `${address.slice(0, chars)}...${address.slice(-chars)}`;
 }
 
-export function formatSol(lamports: number): string {
-  const sol = lamports / 1e9;
-  if (sol === 0) return "0";
-  if (sol < 0.0001) return "<0.0001";
-  return sol.toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 6,
-  });
-}
-
-export function formatTokenAmount(amount: number, decimals: number): string {
-  const adjusted = amount / Math.pow(10, decimals);
-  if (adjusted === 0) return "0";
-  if (adjusted < 0.0001) return "<0.0001";
-  return adjusted.toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 6,
-  });
+/** Shortens a plain decimal string for the screen without hiding tiny amounts. */
+export function formatAmount(amount: string): string {
+  const [whole, fraction = ""] = amount.split(".");
+  // Four decimals, or enough to show the first digits of something smaller.
+  const firstDigit = fraction.search(/[1-9]/);
+  const keep = whole === "0" && firstDigit >= 3 ? firstDigit + 2 : 4;
+  const shown = fraction.slice(0, keep).replace(/0+$/, "");
+  const grouped = whole.replace(/\B(?=(\d{3})+$)/g, ",");
+  return shown ? `${grouped}.${shown}` : grouped;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

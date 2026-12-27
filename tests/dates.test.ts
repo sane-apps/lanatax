@@ -13,13 +13,16 @@ const now = new Date("2026-12-27T12:00:00Z");
 const event = (timestamp: number): TaxEvent => ({
   date: new Date(timestamp * 1000),
   type: "BUY",
+  direction: "In",
   asset: "SOL",
-  amount: 1,
+  assetAddress: "",
+  amount: "1",
   costBasisUsd: null,
   proceedsUsd: null,
-  feeSOL: 0,
+  valueUsd: null,
   txSignature: "FAKE",
   description: "made up",
+  flag: "",
 });
 
 test("the first and last second of 2025 are dated 2025 in the CSV", () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { toast } from "sonner";
 import { AnimatedBackground } from "@/components/animated-background";
 import { Header } from "@/components/header";
@@ -19,10 +19,12 @@ import { SupportSection } from "@/components/support-section";
 import { StructuredData } from "@/components/structured-data";
 import { useTransactions } from "@/hooks/use-transactions";
 import { useLocalStorageString } from "@/hooks/use-local-storage";
-import { loadTokenList } from "@/lib/tokens";
+import { loadTokenNames } from "@/lib/tokens";
+import { mapTransactionsToTaxEvents } from "@/lib/tax-mapper";
 import { fetchSOLPriceHistory, type PriceMap, type PriceResult } from "@/lib/prices";
-import { STORAGE_KEYS } from "@/lib/constants";
-import type { TokenInfo, HeliusTransaction } from "@/lib/types";
+import { OLD_STORAGE_KEYS, STORAGE_KEYS } from "@/lib/constants";
+import { isValidHeliusKey } from "@/lib/utils";
+import type { TokenInfo, WalletHistory } from "@/lib/types";
 
 const DEFAULT_TAX_YEAR = new Date().getFullYear() - 1;
 
@@ -62,12 +64,14 @@ function HomeContent() {
 
   const {
     status,
+    wallet: loadedWallet,
     transactions,
+    missingFailedFees,
     error,
     progress,
     fetchTransactions,
     cancel,
-    setTransactions,
+    setHistory,
   } = useTransactions();
 
   // Filter transactions to the selected tax year
@@ -79,10 +83,24 @@ function HomeContent() {
     );
   }, [transactions, taxYear]);
 
-  // Load token list on mount
+  const events = useMemo(
+    () => mapTransactionsToTaxEvents(filteredTransactions, loadedWallet, tokenMap, solPrices, transactions),
+    [filteredTransactions, loadedWallet, tokenMap, solPrices, transactions]
+  );
+
+  // Look up the names of tokens that have none yet
+  const askedFor = useRef(new Set<string>());
   useEffect(() => {
-    loadTokenList().then(setTokenMap);
-  }, []);
+    if (!isValidHeliusKey(apiKey)) return;
+    const missing = [...new Set(events.map((e) => e.assetAddress))].filter(
+      (mint) => mint && !askedFor.current.has(mint)
+    );
+    if (missing.length === 0) return;
+    missing.forEach((mint) => askedFor.current.add(mint));
+    loadTokenNames(missing, apiKey).then((names) => {
+      if (names.size > 0) setTokenMap((prev) => new Map([...prev, ...names]));
+    });
+  }, [events, apiKey]);
 
   // Fetch SOL price history for the selected tax year
   useEffect(() => {
@@ -111,31 +129,31 @@ function HomeContent() {
   // Restore cached transactions on mount
   useEffect(() => {
     try {
-      const cached = localStorage.getItem(STORAGE_KEYS.TRANSACTIONS);
+      OLD_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key));
+      const cached = localStorage.getItem(STORAGE_KEYS.HISTORY);
       if (cached) {
-        const parsed: HeliusTransaction[] = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setTransactions(parsed);
+        const parsed: WalletHistory = JSON.parse(cached);
+        if (parsed.wallet && Array.isArray(parsed.transactions) && parsed.transactions.length > 0) {
+          setHistory(parsed);
         }
       }
     } catch {
       // ignore
     }
-  }, [setTransactions]);
+  }, [setHistory]);
 
   const handleFetch = useCallback(async () => {
     const result = await fetchTransactions(wallet, apiKey);
-    if (result && result.length > 0) {
+    if (result && result.transactions.length > 0) {
       try {
-        localStorage.setItem(
-          STORAGE_KEYS.TRANSACTIONS,
-          JSON.stringify(result)
-        );
+        localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(result));
       } catch {
+        // An older wallet's history must not come back in place of this one.
+        localStorage.removeItem(STORAGE_KEYS.HISTORY);
         toast.warning("Could not cache transactions — localStorage may be full");
       }
-      toast.success(`Loaded ${result.length.toLocaleString()} transactions`);
-    } else if (result && result.length === 0) {
+      toast.success(`Loaded ${result.transactions.length.toLocaleString()} transactions`);
+    } else if (result) {
       toast.info("No transactions found for this wallet");
     }
   }, [wallet, apiKey, fetchTransactions]);
@@ -171,6 +189,7 @@ function HomeContent() {
             <FetchProgress
               loaded={progress.loaded}
               currentPage={progress.currentPage}
+              failed={progress.failed}
             />
           </div>
         )}
@@ -178,6 +197,15 @@ function HomeContent() {
         {/* Results */}
         {status === "success" && transactions.length > 0 && (
           <div className="space-y-[34px] pb-[34px] animate-fade-in">
+            {missingFailedFees && (
+              <div className="mx-auto max-w-2xl rounded-xl border border-amber-400/20 bg-amber-400/5 px-[21px] py-[13px] text-center">
+                <p className="text-sm text-white">
+                  The fees of failed transactions could not be loaded, so they are missing here.
+                  Fetch again to add them.
+                </p>
+              </div>
+            )}
+
             {/* Year filter info */}
             {filteredTransactions.length !== transactions.length && (
               <div className="mx-auto max-w-2xl rounded-xl border border-[#06B6D4]/10 bg-[#06B6D4]/5 px-[21px] py-[13px] text-center">
@@ -191,12 +219,15 @@ function HomeContent() {
 
             {filteredTransactions.length > 0 ? (
               <>
-                <StatsCards transactions={filteredTransactions} />
+                <StatsCards transactions={filteredTransactions} events={events} />
                 <TxTabs
                   transactions={filteredTransactions}
-                  wallet={wallet}
-                  tokenMap={tokenMap}
-                  solPrices={solPrices}
+                  events={events}
+                  exportNote={
+                    missingFailedFees
+                      ? "INCOMPLETE: the fees of failed transactions could not be loaded."
+                      : undefined
+                  }
                 />
                 <Disclaimer />
               </>

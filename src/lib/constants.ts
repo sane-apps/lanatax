@@ -1,15 +1,18 @@
 export const HELIUS_API_BASE = "https://api.helius.xyz/v0";
+export const HELIUS_RPC_BASE = "https://mainnet.helius-rpc.com";
 export const HELIUS_PAGE_LIMIT = 100;
 
 export const STORAGE_KEYS = {
   WALLET: "lanatax_wallet",
   API_KEY: "lanatax_api_key",
   TAX_YEAR: "lanatax_tax_year",
-  TRANSACTIONS: "lanatax_transactions",
+  HISTORY: "lanatax_history",
 } as const;
 
+// Saved by earlier versions without everything the figures need now.
+export const OLD_STORAGE_KEYS = ["lanatax_transactions"];
+
 export const SOLSCAN_BASE = "https://solscan.io";
-export const JUPITER_TOKEN_LIST = "https://token.jup.ag/strict";
 
 export const TX_TYPE_COLORS: Record<string, string> = {
   SWAP: "#3B82F6",
@@ -36,5 +39,7 @@ export const TAX_TYPE_LABELS: Record<string, string> = {
   UNSTAKE: "Unstake",
   MINT: "Mint",
   BURN: "Burn",
-  UNKNOWN: "Unknown",
+  RENT_PAID: "Account Deposit Paid",
+  RENT_RETURNED: "Account Deposit Returned",
+  NO_CHANGE: "No Change",
 };

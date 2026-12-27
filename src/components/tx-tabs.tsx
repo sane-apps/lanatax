@@ -5,21 +5,18 @@ import { BarChart3, Clock, FileDown } from "lucide-react";
 import { OverviewTab } from "./overview-tab";
 import { TimelineTab } from "./timeline-tab";
 import { TaxExportTab } from "./tax-export-tab";
-import type { HeliusTransaction, TokenInfo } from "@/lib/types";
-import type { PriceMap } from "@/lib/prices";
+import type { HeliusTransaction, TaxEvent } from "@/lib/types";
 
 interface TxTabsProps {
   transactions: HeliusTransaction[];
-  wallet: string;
-  tokenMap: Map<string, TokenInfo>;
-  solPrices: PriceMap;
+  events: TaxEvent[];
+  exportNote?: string;
 }
 
 export function TxTabs({
   transactions,
-  wallet,
-  tokenMap,
-  solPrices,
+  events,
+  exportNote,
 }: TxTabsProps) {
   return (
     <Tabs defaultValue="overview" className="w-full">
@@ -54,17 +51,15 @@ export function TxTabs({
       <TabsContent value="timeline" className="mt-0">
         <TimelineTab
           transactions={transactions}
-          wallet={wallet}
-          tokenMap={tokenMap}
+          events={events}
         />
       </TabsContent>
 
       <TabsContent value="export" className="mt-0">
         <TaxExportTab
           transactions={transactions}
-          wallet={wallet}
-          tokenMap={tokenMap}
-          solPrices={solPrices}
+          events={events}
+          note={exportNote}
         />
       </TabsContent>
     </Tabs>

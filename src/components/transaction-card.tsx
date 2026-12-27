@@ -2,19 +2,20 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Copy, ExternalLink } from "lucide-react";
-import { formatDate, formatSol, copyToClipboard } from "@/lib/utils";
+import { formatDate, formatAmount, copyToClipboard } from "@/lib/utils";
 import { TX_TYPE_COLORS, SOLSCAN_BASE } from "@/lib/constants";
-import type { HeliusTransaction, TokenInfo } from "@/lib/types";
-import { lookupToken } from "@/lib/tokens";
+import type { HeliusTransaction, TaxEvent } from "@/lib/types";
 import { toast } from "sonner";
 
 interface TransactionCardProps {
   tx: HeliusTransaction;
-  wallet: string;
-  tokenMap: Map<string, TokenInfo>;
+  /** What this transaction did to the wallet. */
+  events: TaxEvent[];
 }
 
-export function TransactionCard({ tx, wallet, tokenMap }: TransactionCardProps) {
+export function TransactionCard({ tx, events }: TransactionCardProps) {
+  const fee = events.find((e) => e.type === "FEE");
+  const moved = events.filter((e) => e.type !== "FEE" && e.direction);
   const typeColor = TX_TYPE_COLORS[tx.type] || TX_TYPE_COLORS.UNKNOWN;
 
   return (
@@ -43,49 +44,28 @@ export function TransactionCard({ tx, wallet, tokenMap }: TransactionCardProps) 
             </p>
           )}
 
-          {/* Token chips */}
+          {/* What came in and went out */}
           <div className="flex flex-wrap gap-[8px]">
-            {tx.tokenTransfers.slice(0, 4).map((tt, i) => {
-              const token = lookupToken(tt.mint, tokenMap);
-              const isIncoming =
-                tt.toUserAccount?.toLowerCase() === wallet.toLowerCase();
-              return (
-                <span
-                  key={i}
-                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-sm ${
-                    isIncoming
-                      ? "bg-[#06B6D4]/10 text-[#06B6D4]"
-                      : "bg-red-500/10 text-red-400"
-                  }`}
-                >
-                  {isIncoming ? "+" : "-"}
-                  {Math.abs(tt.tokenAmount).toLocaleString(undefined, {
-                    maximumFractionDigits: 4,
-                  })}{" "}
-                  {token.symbol}
-                </span>
-              );
-            })}
-            {tx.nativeTransfers
-              .filter((nt) => nt.amount > 0)
-              .slice(0, 2)
-              .map((nt, i) => {
-                const isIncoming =
-                  nt.toUserAccount.toLowerCase() === wallet.toLowerCase();
-                return (
-                  <span
-                    key={`native-${i}`}
-                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-sm ${
-                      isIncoming
-                        ? "bg-[#06B6D4]/10 text-[#06B6D4]"
-                        : "bg-red-500/10 text-red-400"
-                    }`}
-                  >
-                    {isIncoming ? "+" : "-"}
-                    {formatSol(nt.amount)} SOL
-                  </span>
-                );
-              })}
+            {moved.map((e, i) => (
+              <span
+                key={i}
+                title={e.assetAddress || undefined}
+                className={`inline-flex items-center rounded-full px-2 py-0.5 text-sm ${
+                  e.direction === "In"
+                    ? "bg-[#06B6D4]/10 text-[#06B6D4]"
+                    : "bg-red-500/10 text-red-400"
+                }`}
+              >
+                {e.direction === "In" ? "+" : "-"}
+                {formatAmount(e.amount)} {e.asset}
+                {e.type.startsWith("RENT") && " (account deposit)"}
+              </span>
+            ))}
+            {moved.length === 0 && (
+              <span className="text-sm text-white/90">
+                No change to this wallet{fee && " apart from the fee"}
+              </span>
+            )}
           </div>
         </div>
 
@@ -116,9 +96,9 @@ export function TransactionCard({ tx, wallet, tokenMap }: TransactionCardProps) 
       </div>
 
       {/* Fee */}
-      {tx.fee > 0 && (
+      {fee && (
         <div className="mt-[8px] text-sm text-white">
-          Fee: {formatSol(tx.fee)} SOL
+          Fee: {formatAmount(fee.amount)} SOL
         </div>
       )}
     </div>

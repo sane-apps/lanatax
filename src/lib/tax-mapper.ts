@@ -1,364 +1,219 @@
 import type { HeliusTransaction, TaxEvent, TaxEventType, TokenInfo } from "./types";
-import { lookupToken } from "./tokens";
-import { getSOLPrice, isStablecoin, isSOLMint, type PriceMap } from "./prices";
+import { assetName, isKnownToken } from "./tokens";
+import { getSOLPrice, isStablecoin, type PriceMap } from "./prices";
+import { decimalString, everOwned, walletChange, type Movement, type WalletChange } from "./movements";
 
+const ZERO = BigInt(0);
+// Incoming amounts this small are sent to get an address noticed, not to pay.
+const DUST_LAMPORTS = BigInt(100_000); // 0.0001 SOL
+const DUST_USD = 0.01;
+
+// Assets go both ways in these without one being the price of the other.
+const NOT_A_TRADE = /BURN|LISTING|BID|STAKE|LIQUIDITY|DEPOSIT|WITHDRAW|CLAIM|LOAN|BORROW|REPAY|LEND|MIGRATE|CLOSE/;
+
+/**
+ * Rows for the export, oldest first. Every transaction gets at least one row.
+ * `history` is everything loaded for the wallet, which can be more than the
+ * year being shown.
+ */
 export function mapTransactionsToTaxEvents(
   transactions: HeliusTransaction[],
   wallet: string,
   tokenMap: Map<string, TokenInfo>,
-  solPrices?: PriceMap
+  solPrices?: PriceMap,
+  history: HeliusTransaction[] = transactions
 ): TaxEvent[] {
-  const walletLower = wallet.toLowerCase();
-  const events: TaxEvent[] = [];
+  const own = everOwned(history, wallet);
 
-  for (const tx of transactions) {
-    const mapped = mapTransaction(tx, walletLower, tokenMap, solPrices);
-    events.push(...mapped);
+  // Tokens the wallet has itself sent, sold or bought are not unasked-for.
+  const used = new Set<string>();
+  for (const tx of history) {
+    if (tx.feePayer !== wallet) continue;
+    for (const m of walletChange(tx, wallet, own).movements) used.add(m.mint);
   }
 
-  return events.sort((a, b) => a.date.getTime() - b.date.getTime());
+  return [...transactions]
+    .sort((a, b) => a.timestamp - b.timestamp || a.slot - b.slot)
+    .flatMap((tx) => {
+      const price = solPrices ? getSOLPrice(solPrices, tx.timestamp) : null;
+      return mapTransaction(tx, wallet, walletChange(tx, wallet, own), tokenMap, price, used);
+    });
 }
 
 function mapTransaction(
   tx: HeliusTransaction,
   wallet: string,
+  change: WalletChange,
   tokenMap: Map<string, TokenInfo>,
-  solPrices?: PriceMap
+  solPrice: number | null,
+  used: Set<string>
 ): TaxEvent[] {
-  const events: TaxEvent[] = [];
-  const date = new Date(tx.timestamp * 1000);
-  const feeSOL = tx.fee / 1e9;
-  const solPrice = solPrices ? getSOLPrice(solPrices, tx.timestamp) : null;
-  const feeUsd = solPrice != null ? feeSOL * solPrice : null;
+  const base = {
+    date: new Date(tx.timestamp * 1000),
+    txSignature: tx.signature,
+    description: tx.description || readableType(tx.type),
+  };
+  const main = change.movements.filter((m) => m.kind !== "RENT");
+  const trade = isTrade(tx, change, main);
+  const tradeValues = trade ? valueTrade(main, solPrice) : null;
 
-  switch (tx.type) {
-    case "SWAP":
-      events.push(...mapSwap(tx, wallet, tokenMap, date, feeSOL, solPrice));
-      break;
-    case "TRANSFER":
-      events.push(...mapTransfer(tx, wallet, tokenMap, date, feeSOL, solPrice));
-      break;
-    case "NFT_SALE":
-      events.push(...mapNftSale(tx, wallet, date, feeSOL, solPrice));
-      break;
-    case "NFT_MINT":
-    case "COMPRESSED_NFT_MINT":
-      events.push(makeEvent(date, "MINT", "NFT", 1, feeUsd, null, feeSOL, tx));
-      break;
-    case "BURN":
-    case "BURN_NFT":
-      events.push(makeEvent(date, "BURN", "Token", 0, null, null, feeSOL, tx));
-      break;
-    case "STAKE_SOL":
-      events.push(...mapStake(tx, wallet, date, feeSOL, solPrice));
-      break;
-    case "UNSTAKE_SOL":
-      events.push(...mapUnstake(tx, wallet, date, feeSOL, solPrice));
-      break;
-    default:
-      events.push(...mapUnknown(tx, wallet, tokenMap, date, feeSOL, solPrice));
-  }
+  const events: TaxEvent[] = main.map((m) => {
+    const incoming = m.raw > ZERO;
+    const type = trade ? tradeType(tx, m) : plainType(tx, wallet, m, change.paidFee);
+    const value = marketValue(m, solPrice);
+    const traded = tradeValues ? tradeValues.get(m) ?? null : type === "NFT_SALE" ? value : null;
+    return {
+      ...base,
+      type,
+      direction: incoming ? "In" : "Out",
+      asset: m.kind === "SOL" ? "SOL" : assetName(m.mint, tokenMap, m.name),
+      assetAddress: m.mint,
+      amount: decimalString(m.raw, m.decimals),
+      costBasisUsd: trade && incoming ? traded : null,
+      proceedsUsd: (trade && !incoming) || (!trade && type === "NFT_SALE") ? traded : null,
+      valueUsd: value ?? traded,
+      flag: flagFor(m, change.paidFee, value, tokenMap, used),
+    };
+  });
 
-  // Add fee event if wallet is fee payer
-  if (tx.feePayer.toLowerCase() === wallet && feeSOL > 0) {
-    events.push(makeEvent(date, "FEE", "SOL", feeSOL, feeUsd, null, 0, tx));
-  }
+  const solRow = (type: TaxEventType, raw: bigint, description: string): TaxEvent => ({
+    ...base,
+    type,
+    direction: raw > ZERO ? "In" : "Out",
+    asset: "SOL",
+    assetAddress: "",
+    amount: decimalString(raw, 9),
+    costBasisUsd: null,
+    proceedsUsd: null,
+    valueUsd: solPrice != null ? toNumber(raw, 9) * solPrice : null,
+    flag: "",
+    description,
+  });
 
-  return events;
-}
-
-function estimateUsd(
-  amount: number,
-  mint: string,
-  solPrice: number | null
-): number | null {
-  if (isSOLMint(mint)) {
-    return solPrice != null ? amount * solPrice : null;
-  }
-  if (isStablecoin(mint)) {
-    return amount; // 1:1 USD
-  }
-  return null;
-}
-
-function estimateUsdForSOL(
-  solAmount: number,
-  solPrice: number | null
-): number | null {
-  return solPrice != null ? solAmount * solPrice : null;
-}
-
-function mapSwap(
-  tx: HeliusTransaction,
-  wallet: string,
-  tokenMap: Map<string, TokenInfo>,
-  date: Date,
-  feeSOL: number,
-  solPrice: number | null
-): TaxEvent[] {
-  const events: TaxEvent[] = [];
-  const swap = tx.events?.swap;
-
-  if (swap) {
-    // Calculate total USD value of the swap from the SOL/stablecoin leg
-    let swapUsdValue: number | null = null;
-
-    // Try to get USD value from native legs first
-    if (swap.nativeInput) {
-      const amt = Number(swap.nativeInput.amount) / 1e9;
-      if (amt > 0 && solPrice != null) swapUsdValue = amt * solPrice;
-    }
-    if (swapUsdValue == null && swap.nativeOutput) {
-      const amt = Number(swap.nativeOutput.amount) / 1e9;
-      if (amt > 0 && solPrice != null) swapUsdValue = amt * solPrice;
-    }
-
-    // Try stablecoin legs
-    if (swapUsdValue == null) {
-      for (const t of [...swap.tokenInputs, ...swap.tokenOutputs]) {
-        if (isStablecoin(t.mint)) {
-          swapUsdValue = Number(t.rawTokenAmount.tokenAmount) / Math.pow(10, t.rawTokenAmount.decimals);
-          break;
-        }
-      }
-    }
-
-    // Token outputs = received = BUY
-    for (const output of swap.tokenOutputs) {
-      const token = lookupToken(output.mint, tokenMap);
-      const amount = Number(output.rawTokenAmount.tokenAmount) / Math.pow(10, output.rawTokenAmount.decimals);
-      const usd = estimateUsd(amount, output.mint, solPrice) ?? swapUsdValue;
-      events.push(makeEvent(date, "BUY", token.symbol, amount, usd, null, feeSOL, tx));
-    }
-
-    if (swap.nativeOutput) {
-      const amount = Number(swap.nativeOutput.amount) / 1e9;
-      if (amount > 0) {
-        const usd = estimateUsdForSOL(amount, solPrice);
-        events.push(makeEvent(date, "BUY", "SOL", amount, usd, null, feeSOL, tx));
-      }
-    }
-
-    // Token inputs = spent = SELL
-    for (const input of swap.tokenInputs) {
-      const token = lookupToken(input.mint, tokenMap);
-      const amount = Number(input.rawTokenAmount.tokenAmount) / Math.pow(10, input.rawTokenAmount.decimals);
-      const usd = estimateUsd(amount, input.mint, solPrice) ?? swapUsdValue;
-      events.push(makeEvent(date, "SELL", token.symbol, amount, null, usd, feeSOL, tx));
-    }
-
-    if (swap.nativeInput) {
-      const amount = Number(swap.nativeInput.amount) / 1e9;
-      if (amount > 0) {
-        const usd = estimateUsdForSOL(amount, solPrice);
-        events.push(makeEvent(date, "SELL", "SOL", amount, null, usd, feeSOL, tx));
-      }
-    }
-  } else {
-    // Fallback: use tokenTransfers
-    for (const transfer of tx.tokenTransfers) {
-      const token = lookupToken(transfer.mint, tokenMap);
-      const isIncoming = transfer.toUserAccount?.toLowerCase() === wallet;
-      const amount = Math.abs(transfer.tokenAmount);
-      const usd = estimateUsd(amount, transfer.mint, solPrice);
-      events.push(
-        makeEvent(
-          date,
-          isIncoming ? "BUY" : "SELL",
-          token.symbol,
-          amount,
-          isIncoming ? usd : null,
-          isIncoming ? null : usd,
-          feeSOL,
-          tx
-        )
-      );
-    }
-  }
-
-  return events;
-}
-
-function mapTransfer(
-  tx: HeliusTransaction,
-  wallet: string,
-  tokenMap: Map<string, TokenInfo>,
-  date: Date,
-  feeSOL: number,
-  solPrice: number | null
-): TaxEvent[] {
-  const events: TaxEvent[] = [];
-
-  for (const nt of tx.nativeTransfers) {
-    const amount = nt.amount / 1e9;
-    if (amount <= 0) continue;
-
-    const isIncoming = nt.toUserAccount.toLowerCase() === wallet;
-    const type: TaxEventType = isIncoming ? "TRANSFER_IN" : "TRANSFER_OUT";
-    const usd = estimateUsdForSOL(amount, solPrice);
-    events.push(makeEvent(
-      date, type, "SOL", amount,
-      isIncoming ? usd : null,
-      isIncoming ? null : usd,
-      feeSOL, tx
-    ));
-  }
-
-  for (const tt of tx.tokenTransfers) {
-    const token = lookupToken(tt.mint, tokenMap);
-    const amount = Math.abs(tt.tokenAmount);
-    if (amount <= 0) continue;
-
-    const isIncoming = tt.toUserAccount?.toLowerCase() === wallet;
-    const type: TaxEventType =
-      isIncoming && !tt.fromUserAccount ? "AIRDROP" : isIncoming ? "TRANSFER_IN" : "TRANSFER_OUT";
-    const usd = estimateUsd(amount, tt.mint, solPrice);
-    events.push(makeEvent(
-      date, type, token.symbol, amount,
-      isIncoming ? usd : null,
-      isIncoming ? null : usd,
-      feeSOL, tx
-    ));
-  }
-
-  return events;
-}
-
-function mapNftSale(
-  tx: HeliusTransaction,
-  wallet: string,
-  date: Date,
-  feeSOL: number,
-  solPrice: number | null
-): TaxEvent[] {
-  const nft = tx.events?.nft;
-  if (!nft) return [];
-
-  const isSeller = nft.seller.toLowerCase() === wallet;
-  const amountSOL = nft.amount / 1e9;
-  const usd = estimateUsdForSOL(amountSOL, solPrice);
-
-  return [
-    makeEvent(
-      date,
-      isSeller ? "NFT_SALE" : "NFT_PURCHASE",
-      "NFT",
-      amountSOL,
-      isSeller ? null : usd,
-      isSeller ? usd : null,
-      feeSOL,
-      tx
-    ),
-  ];
-}
-
-function mapStake(
-  tx: HeliusTransaction,
-  wallet: string,
-  date: Date,
-  feeSOL: number,
-  solPrice: number | null
-): TaxEvent[] {
-  const total = tx.nativeTransfers
-    .filter((nt) => nt.fromUserAccount.toLowerCase() === wallet)
-    .reduce((sum, nt) => sum + nt.amount / 1e9, 0);
-
-  if (total <= 0) return [];
-  const usd = estimateUsdForSOL(total, solPrice);
-  return [makeEvent(date, "STAKE", "SOL", total, usd, null, feeSOL, tx)];
-}
-
-function mapUnstake(
-  tx: HeliusTransaction,
-  wallet: string,
-  date: Date,
-  feeSOL: number,
-  solPrice: number | null
-): TaxEvent[] {
-  const total = tx.nativeTransfers
-    .filter((nt) => nt.toUserAccount.toLowerCase() === wallet)
-    .reduce((sum, nt) => sum + nt.amount / 1e9, 0);
-
-  if (total <= 0) return [];
-  const usd = estimateUsdForSOL(total, solPrice);
-  return [makeEvent(date, "UNSTAKE", "SOL", total, usd, null, feeSOL, tx)];
-}
-
-function mapUnknown(
-  tx: HeliusTransaction,
-  wallet: string,
-  tokenMap: Map<string, TokenInfo>,
-  date: Date,
-  feeSOL: number,
-  solPrice: number | null
-): TaxEvent[] {
-  const events: TaxEvent[] = [];
-
-  for (const nt of tx.nativeTransfers) {
-    const amount = nt.amount / 1e9;
-    if (amount <= 0) continue;
-    const isIncoming = nt.toUserAccount.toLowerCase() === wallet;
-    const usd = estimateUsdForSOL(amount, solPrice);
+  for (const m of change.movements) {
+    if (m.kind !== "RENT") continue;
     events.push(
-      makeEvent(
-        date,
-        isIncoming ? "TRANSFER_IN" : "TRANSFER_OUT",
-        "SOL",
-        amount,
-        isIncoming ? usd : null,
-        isIncoming ? null : usd,
-        feeSOL,
-        tx
-      )
+      m.raw < ZERO
+        ? solRow("RENT_PAID", m.raw, "Deposit to open a token account")
+        : solRow("RENT_RETURNED", m.raw, "Deposit returned from a closed token account")
     );
   }
 
-  for (const tt of tx.tokenTransfers) {
-    const token = lookupToken(tt.mint, tokenMap);
-    const amount = Math.abs(tt.tokenAmount);
-    if (amount <= 0) continue;
-    const isIncoming = tt.toUserAccount?.toLowerCase() === wallet;
-    const usd = estimateUsd(amount, tt.mint, solPrice);
-    events.push(
-      makeEvent(
-        date,
-        isIncoming ? "TRANSFER_IN" : "TRANSFER_OUT",
-        token.symbol,
-        amount,
-        isIncoming ? usd : null,
-        isIncoming ? null : usd,
-        feeSOL,
-        tx
-      )
-    );
+  if (change.fee > ZERO) {
+    const what = events.length === 0 ? `: ${base.description}` : "";
+    events.push(solRow("FEE", -change.fee, `Network fee${what}`));
   }
 
   if (events.length === 0) {
-    events.push(makeEvent(date, "UNKNOWN", "Unknown", 0, null, null, feeSOL, tx));
+    events.push({
+      ...base,
+      type: "NO_CHANGE",
+      direction: "",
+      asset: "",
+      assetAddress: "",
+      amount: "0",
+      costBasisUsd: null,
+      proceedsUsd: null,
+      valueUsd: null,
+      flag: change.paidFee ? "" : "No effect on this wallet",
+    });
   }
 
   return events;
 }
 
-function makeEvent(
-  date: Date,
-  type: TaxEventType,
-  asset: string,
-  amount: number,
-  costBasisUsd: number | null,
-  proceedsUsd: number | null,
-  feeSOL: number,
-  tx: HeliusTransaction
-): TaxEvent {
-  return {
-    date,
-    type,
-    asset,
-    amount,
-    costBasisUsd,
-    proceedsUsd,
-    feeSOL,
-    txSignature: tx.signature,
-    description: tx.description || `${type} ${asset}`,
-  };
+function isTrade(tx: HeliusTransaction, change: WalletChange, main: Movement[]): boolean {
+  if (!main.some((m) => m.raw > ZERO) || !main.some((m) => m.raw < ZERO)) return false;
+  if (tx.type === "SWAP" || tx.type === "NFT_SALE") return true;
+  return change.paidFee && !NOT_A_TRADE.test(tx.type);
+}
+
+function tradeType(tx: HeliusTransaction, m: Movement): TaxEventType {
+  if (m.raw < ZERO) return m.kind === "NFT" ? "NFT_SALE" : "SELL";
+  if (m.kind === "NFT") return tx.type.includes("MINT") ? "MINT" : "NFT_PURCHASE";
+  return "BUY";
+}
+
+function plainType(tx: HeliusTransaction, wallet: string, m: Movement, paidFee: boolean): TaxEventType {
+  const incoming = m.raw > ZERO;
+  if (m.kind === "SOL") {
+    if (!incoming && /^(STAKE_SOL|INIT_STAKE)$/.test(tx.type)) return "STAKE";
+    if (incoming && (tx.type === "UNSTAKE_SOL" || tx.source === "STAKE_PROGRAM")) return "UNSTAKE";
+  } else {
+    if (!incoming && tx.type.includes("BURN")) return "BURN";
+    if (incoming && tx.type.includes("MINT") && paidFee) return "MINT";
+    if (incoming && !paidFee && !senderOf(tx, wallet, m.mint)) return "AIRDROP";
+  }
+  if (incoming && tx.type === "NFT_SALE" && tx.events?.nft?.seller === wallet && m.kind !== "NFT") return "NFT_SALE";
+  return incoming ? "TRANSFER_IN" : "TRANSFER_OUT";
+}
+
+function senderOf(tx: HeliusTransaction, wallet: string, mint: string): string | null {
+  const transfer = (tx.tokenTransfers ?? []).find((t) => t.mint === mint && t.toUserAccount === wallet);
+  if (transfer) return transfer.fromUserAccount || null;
+  return tx.events?.compressed?.find((c) => c.assetId === mint)?.oldLeafOwner ?? null;
+}
+
+function toNumber(raw: bigint, decimals: number): number {
+  return Number(decimalString(raw, decimals));
+}
+
+/** Only SOL and dollar stablecoins can be priced on their own. */
+function marketValue(m: Movement, solPrice: number | null): number | null {
+  if (m.kind === "SOL") return solPrice != null ? toNumber(m.raw, 9) * solPrice : null;
+  return isStablecoin(m.mint) ? toNumber(m.raw, m.decimals) : null;
+}
+
+/**
+ * Both sides of a trade are worth the same, so the side made only of priced
+ * assets sets the value. A side in dollars beats one in SOL. When a side holds
+ * several assets with no price, their split is unknown and stays blank.
+ */
+function valueTrade(main: Movement[], solPrice: number | null): Map<Movement, number | null> {
+  const sides = [main.filter((m) => m.raw > ZERO), main.filter((m) => m.raw < ZERO)];
+  const totals = sides.map((side) =>
+    side.reduce<number | null>((sum, m) => {
+      const value = marketValue(m, solPrice);
+      return sum == null || value == null ? null : sum + value;
+    }, 0)
+  );
+  const inDollars = sides.findIndex((side) => side.every((m) => isStablecoin(m.mint)));
+  const total = inDollars >= 0 ? totals[inDollars] : totals[0] ?? totals[1];
+
+  const values = new Map<Movement, number | null>();
+  for (const side of sides) {
+    if (total != null && side.length === 1) {
+      values.set(side[0], total);
+      continue;
+    }
+    const unpriced = side.filter((m) => marketValue(m, solPrice) == null);
+    const priced = side.reduce((sum, m) => sum + (marketValue(m, solPrice) ?? 0), 0);
+    for (const m of side) {
+      const own = marketValue(m, solPrice);
+      const rest = total != null && unpriced.length === 1 && total >= priced ? total - priced : null;
+      values.set(m, own ?? rest);
+    }
+  }
+  return values;
+}
+
+/** Marks rows for hiding on screen. Marked rows always stay in the export. */
+function flagFor(
+  m: Movement,
+  paidFee: boolean,
+  value: number | null,
+  tokenMap: Map<string, TokenInfo>,
+  used: Set<string>
+): string {
+  if (paidFee || m.raw < ZERO) return "";
+  if (m.kind === "SOL") return m.raw <= DUST_LAMPORTS ? "Dust" : "";
+  if (value != null) return value < DUST_USD ? "Dust" : "";
+  return isKnownToken(m.mint, tokenMap) || used.has(m.mint) ? "" : "Possible spam";
+}
+
+/** "NFT_CANCEL_LISTING" becomes "NFT cancel listing". */
+export function readableType(type: string): string {
+  if (type === "UNKNOWN") return "Unrecognised transaction";
+  const words = type.toLowerCase().replaceAll("_", " ").replace(/\bnft\b/g, "NFT").replace(/\bsol\b/g, "SOL");
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }

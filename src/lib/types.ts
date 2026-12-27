@@ -8,7 +8,6 @@ export interface HeliusTransaction {
   feePayer: string;
   slot: number;
   timestamp: number;
-  nativeTransfers: NativeTransfer[];
   tokenTransfers: TokenTransfer[];
   accountData: AccountData[];
   transactionError: string | null;
@@ -29,20 +28,13 @@ export type HeliusTransactionType =
   | "STAKE_SOL"
   | "UNSTAKE_SOL"
   | "COMPRESSED_NFT_MINT"
-  | "UNKNOWN";
-
-export interface NativeTransfer {
-  fromUserAccount: string;
-  toUserAccount: string;
-  amount: number;
-}
+  | "FAILED"
+  | "UNKNOWN"
+  | (string & {});
 
 export interface TokenTransfer {
   fromUserAccount: string | null;
   toUserAccount: string | null;
-  fromTokenAccount: string | null;
-  toTokenAccount: string | null;
-  tokenAmount: number;
   mint: string;
   tokenStandard: string;
 }
@@ -64,35 +56,17 @@ export interface TokenBalanceChange {
 }
 
 export interface TransactionEvents {
-  swap?: SwapEvent;
   nft?: NftEvent;
+  compressed?: CompressedNftEvent[];
 }
 
-export interface SwapEvent {
-  nativeInput: { account: string; amount: string } | null;
-  nativeOutput: { account: string; amount: string } | null;
-  tokenInputs: SwapToken[];
-  tokenOutputs: SwapToken[];
-  tokenFees: SwapToken[];
-  innerSwaps: InnerSwap[];
-}
-
-export interface SwapToken {
-  userAccount: string;
-  tokenAccount: string;
-  mint: string;
-  rawTokenAmount: {
-    tokenAmount: string;
-    decimals: number;
-  };
-}
-
-export interface InnerSwap {
-  tokenInputs: SwapToken[];
-  tokenOutputs: SwapToken[];
-  tokenFees: SwapToken[];
-  nativeFees: { account: string; amount: string }[];
-  programInfo: { source: string; account: string };
+export interface CompressedNftEvent {
+  type: string;
+  assetId: string;
+  newLeafOwner: string | null;
+  oldLeafOwner: string | null;
+  oldLeafDelegate: string | null;
+  metadata: { name?: string } | null;
 }
 
 export interface NftEvent {
@@ -116,16 +90,28 @@ export type TaxEventType =
   | "UNSTAKE"
   | "MINT"
   | "BURN"
-  | "UNKNOWN";
+  | "RENT_PAID"
+  | "RENT_RETURNED"
+  | "NO_CHANGE";
 
 export interface TaxEvent {
   date: Date;
   type: TaxEventType;
+  /** Blank when nothing moved. */
+  direction: "In" | "Out" | "";
   asset: string;
-  amount: number;
+  /** Full token address. Blank for SOL. */
+  assetAddress: string;
+  /** Plain decimal digits, always positive. */
+  amount: string;
+  /** What was paid for an asset bought in a trade. */
   costBasisUsd: number | null;
+  /** What was received for an asset sold in a trade. */
   proceedsUsd: number | null;
-  feeSOL: number;
+  /** Estimated market value that day, for any row that can be priced. */
+  valueUsd: number | null;
+  /** Why the row may be ignored, or blank. */
+  flag: string;
   txSignature: string;
   description: string;
 }
@@ -135,28 +121,28 @@ export interface TokenInfo {
   address: string;
   symbol: string;
   name: string;
-  decimals: number;
-  logoURI?: string;
+  isNft?: boolean;
+  /** Has a market price, so it is not an unknown token. */
+  priced?: boolean;
 }
 
 // Fetch state
 export type FetchStatus = "idle" | "loading" | "success" | "error" | "cancelled";
 
-export interface FetchState {
-  status: FetchStatus;
+/** What was loaded, kept with the wallet it belongs to. */
+export interface WalletHistory {
+  wallet: string;
   transactions: HeliusTransaction[];
+  /** The fees of failed transactions could not be read. */
+  missingFailedFees: boolean;
+}
+
+export interface FetchState extends WalletHistory {
+  status: FetchStatus;
   error: string | null;
   progress: {
     loaded: number;
-    total: number | null;
     currentPage: number;
+    failed?: { done: number; total: number };
   };
-}
-
-// Stats
-export interface WalletStats {
-  totalTransactions: number;
-  totalFees: number;
-  uniqueTokens: number;
-  typeDistribution: Record<string, number>;
 }

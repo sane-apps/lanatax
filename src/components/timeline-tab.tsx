@@ -7,17 +7,35 @@ import { Badge } from "@/components/ui/badge";
 import { Search } from "lucide-react";
 import { TransactionCard } from "./transaction-card";
 import { TX_TYPE_COLORS } from "@/lib/constants";
-import type { HeliusTransaction, TokenInfo } from "@/lib/types";
+import type { HeliusTransaction, TaxEvent } from "@/lib/types";
 
 interface TimelineTabProps {
   transactions: HeliusTransaction[];
-  wallet: string;
-  tokenMap: Map<string, TokenInfo>;
+  events: TaxEvent[];
 }
 
-export function TimelineTab({ transactions, wallet, tokenMap }: TimelineTabProps) {
+export function TimelineTab({ transactions: all, events }: TimelineTabProps) {
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<string | null>(null);
+  const [showFlagged, setShowFlagged] = useState(false);
+
+  const eventsByTx = useMemo(() => {
+    const map = new Map<string, TaxEvent[]>();
+    for (const e of events) {
+      const list = map.get(e.txSignature);
+      if (list) list.push(e);
+      else map.set(e.txSignature, [e]);
+    }
+    return map;
+  }, [events]);
+
+  // Hidden only when every row of the transaction is marked
+  const wanted = useMemo(
+    () => all.filter((tx) => (eventsByTx.get(tx.signature) ?? []).some((e) => !e.flag)),
+    [all, eventsByTx]
+  );
+  const flaggedCount = all.length - wanted.length;
+  const transactions = showFlagged ? all : wanted;
 
   const filtered = useMemo(() => {
     let result = transactions;
@@ -33,14 +51,14 @@ export function TimelineTab({ transactions, wallet, tokenMap }: TimelineTabProps
           tx.signature.toLowerCase().includes(q) ||
           tx.description?.toLowerCase().includes(q) ||
           tx.type.toLowerCase().includes(q) ||
-          tx.tokenTransfers.some((tt) =>
-            tt.mint.toLowerCase().includes(q)
+          (eventsByTx.get(tx.signature) ?? []).some(
+            (e) => e.asset.toLowerCase().includes(q) || e.assetAddress.toLowerCase().includes(q)
           )
       );
     }
 
     return result;
-  }, [transactions, search, typeFilter]);
+  }, [transactions, eventsByTx, search, typeFilter]);
 
   const types = useMemo(() => {
     const map: Record<string, number> = {};
@@ -77,6 +95,21 @@ export function TimelineTab({ transactions, wallet, tokenMap }: TimelineTabProps
           {filtered.length.toLocaleString()} transactions
         </div>
       </div>
+
+      {flaggedCount > 0 && (
+        <label className="flex cursor-pointer items-start gap-[8px] text-sm text-white">
+          <input
+            type="checkbox"
+            checked={!showFlagged}
+            onChange={(e) => setShowFlagged(!e.target.checked)}
+            className="mt-0.5 h-4 w-4 shrink-0 accent-[#06B6D4]"
+          />
+          <span>
+            Hide {flaggedCount.toLocaleString()} possible spam, dust or no-effect transactions. They
+            stay in the export, marked in the Flag column.
+          </span>
+        </label>
+      )}
 
       {/* Type filter badges */}
       <div className="flex flex-wrap gap-[8px]">
@@ -142,8 +175,7 @@ export function TimelineTab({ transactions, wallet, tokenMap }: TimelineTabProps
                 <div className="pb-[8px]">
                   <TransactionCard
                     tx={tx}
-                    wallet={wallet}
-                    tokenMap={tokenMap}
+                    events={eventsByTx.get(tx.signature) ?? []}
                   />
                 </div>
               </div>

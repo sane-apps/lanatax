@@ -1,116 +1,89 @@
 "use client";
 
 import { useState, useCallback, useRef } from "react";
-import { fetchAllTransactions, HeliusFetchError } from "@/lib/helius";
-import type { FetchState, HeliusTransaction } from "@/lib/types";
+import { fetchAllTransactions, fetchFailedTransactions, HeliusFetchError } from "@/lib/helius";
+import type { FetchState, WalletHistory } from "@/lib/types";
+
+const EMPTY: FetchState = {
+  status: "idle",
+  wallet: "",
+  transactions: [],
+  missingFailedFees: false,
+  error: null,
+  progress: { loaded: 0, currentPage: 0 },
+};
 
 export function useTransactions() {
-  const [state, setState] = useState<FetchState>({
-    status: "idle",
-    transactions: [],
-    error: null,
-    progress: { loaded: 0, total: null, currentPage: 0 },
-  });
-
+  const [state, setState] = useState<FetchState>(EMPTY);
   const abortRef = useRef<AbortController | null>(null);
 
+  const setHistory = useCallback((history: WalletHistory) => {
+    setState({
+      ...EMPTY,
+      ...history,
+      status: "success",
+      progress: { loaded: history.transactions.length, currentPage: 0 },
+    });
+  }, []);
+
   const fetchTransactions = useCallback(
-    async (wallet: string, apiKey: string) => {
+    async (wallet: string, apiKey: string): Promise<WalletHistory | null> => {
       // Cancel any in-flight request
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
 
-      setState({
-        status: "loading",
-        transactions: [],
-        error: null,
-        progress: { loaded: 0, total: null, currentPage: 0 },
-      });
+      setState({ ...EMPTY, status: "loading" });
 
       try {
         const transactions = await fetchAllTransactions(
           wallet,
           apiKey,
-          (progress) => {
-            setState((prev) => ({
-              ...prev,
-              progress: {
-                loaded: progress.loaded,
-                total: null,
-                currentPage: progress.currentPage,
-              },
-            }));
-          },
+          (progress) => setState((prev) => ({ ...prev, progress })),
           controller.signal
         );
 
-        setState({
-          status: "success",
-          transactions,
-          error: null,
-          progress: {
-            loaded: transactions.length,
-            total: transactions.length,
-            currentPage: 0,
-          },
-        });
+        // Losing these fees is no reason to throw away the history itself.
+        let missingFailedFees = false;
+        try {
+          const failed = await fetchFailedTransactions(
+            wallet,
+            apiKey,
+            (done, total) =>
+              setState((prev) => ({ ...prev, progress: { ...prev.progress, failed: { done, total } } })),
+            controller.signal
+          );
+          const known = new Set(transactions.map((tx) => tx.signature));
+          transactions.push(...failed.filter((tx) => !known.has(tx.signature)));
+          transactions.sort((a, b) => b.timestamp - a.timestamp || b.slot - a.slot);
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") throw err;
+          missingFailedFees = true;
+        }
 
-        return transactions;
+        const history = { wallet, transactions, missingFailedFees };
+        setHistory(history);
+        return history;
       } catch (err) {
+        // A newer fetch has taken over
+        if (abortRef.current !== controller) return null;
         if (err instanceof DOMException && err.name === "AbortError") {
-          setState((prev) => ({
-            ...prev,
-            status: "cancelled",
-            error: "Fetch cancelled",
-          }));
+          setState((prev) => ({ ...prev, status: "cancelled", error: "Fetch cancelled" }));
           return null;
         }
 
         const message =
-          err instanceof HeliusFetchError
-            ? err.message
-            : "An unexpected error occurred";
-
-        setState((prev) => ({
-          ...prev,
-          status: "error",
-          error: message,
-        }));
+          err instanceof HeliusFetchError ? err.message : "An unexpected error occurred";
+        setState((prev) => ({ ...prev, status: "error", error: message }));
         return null;
       }
     },
-    []
+    [setHistory]
   );
 
   const cancel = useCallback(() => {
     abortRef.current?.abort();
   }, []);
 
-  const reset = useCallback(() => {
-    abortRef.current?.abort();
-    setState({
-      status: "idle",
-      transactions: [],
-      error: null,
-      progress: { loaded: 0, total: null, currentPage: 0 },
-    });
-  }, []);
-
-  const setTransactions = useCallback((txs: HeliusTransaction[]) => {
-    setState({
-      status: "success",
-      transactions: txs,
-      error: null,
-      progress: { loaded: txs.length, total: txs.length, currentPage: 0 },
-    });
-  }, []);
-
-  return {
-    ...state,
-    fetchTransactions,
-    cancel,
-    reset,
-    setTransactions,
-  };
+  return { ...state, fetchTransactions, cancel, setHistory };
 }

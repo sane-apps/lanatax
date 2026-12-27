@@ -1,0 +1,266 @@
+// Every wallet, token and transaction here is made up.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import Papa from "papaparse";
+import { generateCsv } from "../src/lib/csv";
+import { fetchAllTransactions, fetchFailedTransactions } from "../src/lib/helius";
+import { decimalString } from "../src/lib/movements";
+import { mapTransactionsToTaxEvents } from "../src/lib/tax-mapper";
+import { assetName } from "../src/lib/tokens";
+import type { AccountData, HeliusTransaction, TaxEvent } from "../src/lib/types";
+import { formatAmount } from "../src/lib/utils";
+
+const ME = "MeMeMeMeMeMeMeMeMeMeMeMeMeMeMeMe";
+const OTHER = "ThemThemThemThemThemThemThemThem";
+const WSOL = "So11111111111111111111111111111111111111112";
+const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const COIN = "CoinCoinCoinCoinCoinCoinCoinCoin";
+const NFT = "NftNftNftNftNftNftNftNftNftNftNf";
+const DAY = Date.UTC(2025, 5, 1) / 1000;
+const prices = new Map([["2025-06-01", 100]]);
+const RENT = 2039280;
+
+const sol = (account: string, change: number): AccountData => ({
+  account,
+  nativeBalanceChange: change,
+  tokenBalanceChanges: [],
+});
+const token = (owner: string, mint: string, amount: string, decimals = 6, rent = 0): AccountData => ({
+  account: `${owner.slice(0, 4)}-${mint.slice(0, 4)}`,
+  nativeBalanceChange: rent,
+  tokenBalanceChanges: [
+    {
+      userAccount: owner,
+      tokenAccount: `${owner.slice(0, 4)}-${mint.slice(0, 4)}`,
+      mint,
+      rawTokenAmount: { tokenAmount: amount, decimals },
+    },
+  ],
+});
+
+let count = 0;
+function tx(accountData: AccountData[], more: Partial<HeliusTransaction> = {}): HeliusTransaction {
+  count++;
+  return {
+    signature: `FAKE${count}`,
+    description: "",
+    type: "TRANSFER",
+    source: "",
+    fee: 5000,
+    feePayer: ME,
+    slot: count,
+    timestamp: DAY + count,
+    tokenTransfers: [],
+    accountData,
+    transactionError: null,
+    events: {},
+    ...more,
+  };
+}
+
+const rowsFor = (...txs: HeliusTransaction[]) => mapTransactionsToTaxEvents(txs, ME, new Map(), prices);
+const brief = (rows: TaxEvent[]) => rows.map((r) => `${r.type} ${r.direction} ${r.amount} ${r.asset}`);
+function csvRows(events: TaxEvent[]) {
+  const table = generateCsv(events).split("\n").filter((line) => !line.startsWith("#")).join("\n").trim();
+  return Papa.parse<Record<string, string>>(table, { header: true }).data;
+}
+
+test("other people's transfers in the same transaction are not this wallet's", () => {
+  const crowd = Array.from({ length: 50 }, (_, i) => sol(`Stranger${i}`, 1000 * (i + 1)));
+  const rows = rowsFor(
+    tx([...crowd, token(OTHER, COIN, "-900"), token("Stranger1", COIN, "899"), token(ME, COIN, "1")], {
+      feePayer: OTHER,
+    })
+  );
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0].direction, rows[0].amount, rows[0].assetAddress], ["In", "0.000001", COIN]);
+});
+
+test("addresses that differ only in capitals are different wallets", () => {
+  const rows = rowsFor(tx([sol(ME.toLowerCase(), 5_000_000_000)], { feePayer: ME.toLowerCase() }));
+  assert.deepEqual(rows.map((r) => r.type), ["NO_CHANGE"]);
+});
+
+test("the fee is one row, only when this wallet paid it", () => {
+  const paid = rowsFor(tx([sol(ME, -1_000_005_000), sol(OTHER, 1_000_000_000)]));
+  assert.deepEqual(brief(paid), ["TRANSFER_OUT Out 1 SOL", "FEE Out 0.000005 SOL"]);
+  const notPaid = rowsFor(tx([sol(ME, 1_000_000_000), sol(OTHER, -1_000_005_000)], { feePayer: OTHER }));
+  assert.deepEqual(brief(notPaid), ["TRANSFER_IN In 1 SOL"]);
+  assert.ok(!Object.keys(csvRows(paid)[0]).some((column) => column.includes("Fee")));
+});
+
+test("wrapped SOL and SOL are one asset, and wrapping is not a trade", () => {
+  const wrap = tx([sol(ME, -(1_000_000_000 + RENT + 5000)), token(ME, WSOL, "1000000000", 9, 1_000_000_000 + RENT)]);
+  const unwrap = tx([sol(ME, 1_000_000_000 + RENT - 5000), token(ME, WSOL, "-1000000000", 9, -1_000_000_000 - RENT)]);
+  assert.deepEqual(brief(rowsFor(wrap, unwrap)), [
+    "RENT_PAID Out 0.00203928 SOL",
+    "FEE Out 0.000005 SOL",
+    "RENT_RETURNED In 0.00203928 SOL",
+    "FEE Out 0.000005 SOL",
+  ]);
+});
+
+test("a trade is priced by its dollar side and the account deposit is kept out", () => {
+  const buy = rowsFor(
+    tx([sol(ME, -(2_000_000_000 + RENT + 5000)), token(ME, COIN, "500000000", 6, RENT)], { type: "SWAP" })
+  );
+  assert.deepEqual(brief(buy).slice(0, 2), ["SELL Out 2 SOL", `BUY In 500 ${buy[1].asset}`]);
+  assert.deepEqual([buy[0].proceedsUsd, buy[0].costBasisUsd], [200, null]);
+  assert.deepEqual([buy[1].proceedsUsd, buy[1].costBasisUsd], [null, 200]);
+
+  // SOL is 100 that day, but these 2 SOL really sold for 195 dollars.
+  const sell = rowsFor(tx([sol(ME, -2_000_005_000), token(ME, USDC, "195000000")], { type: "SWAP" }));
+  assert.deepEqual([sell[0].proceedsUsd, sell[1].costBasisUsd], [195, 195]);
+});
+
+test("the value of a trade is not counted once for every asset received", () => {
+  const rows = rowsFor(
+    tx([sol(ME, -5000), token(ME, USDC, "-100000000"), token(ME, COIN, "5"), token(ME, "OtherCoinOtherCoinOtherCoinOther", "7")], {
+      type: "SWAP",
+    })
+  );
+  assert.deepEqual(rows.filter((r) => r.type === "BUY").map((r) => r.costBasisUsd), [null, null]);
+  assert.equal(rows.find((r) => r.type === "SELL")?.proceedsUsd, 100);
+});
+
+test("transfers get a value but no cost basis or proceeds", () => {
+  const [row] = rowsFor(tx([sol(ME, 1_000_000_000)], { feePayer: OTHER }));
+  assert.deepEqual([row.costBasisUsd, row.proceedsUsd, row.valueUsd], [null, null, 100]);
+});
+
+test("an NFT sold from an account the marketplace controls still leaves the wallet", () => {
+  const nft = { seller: ME, buyer: OTHER, amount: 3_000_000_000, nfts: [] };
+  const bought = tx([sol(ME, -1_000_005_000), token(ME, NFT, "1", 0)], { type: "NFT_SALE" });
+  const leaving = token(ME, NFT, "-1", 0);
+  leaving.tokenBalanceChanges[0].userAccount = "MarketplaceMarketplaceMarketplace";
+  const sold = tx([sol(ME, 3_000_000_000), leaving], { type: "NFT_SALE", feePayer: OTHER, events: { nft } });
+  const rows = rowsFor(bought, sold);
+  assert.deepEqual(rows.map((r) => r.type), ["SELL", "NFT_PURCHASE", "FEE", "BUY", "NFT_SALE"]);
+  assert.equal(rows[1].costBasisUsd, 100);
+  assert.equal(rows[4].proceedsUsd, 300);
+});
+
+test("compressed NFTs are counted in, and out when burned", () => {
+  const event = { assetId: NFT, oldLeafOwner: null, oldLeafDelegate: null, newLeafOwner: null, metadata: null };
+  const minted = tx([], {
+    type: "COMPRESSED_NFT_MINT",
+    feePayer: OTHER,
+    events: { compressed: [{ ...event, type: "COMPRESSED_NFT_MINT", newLeafOwner: ME, metadata: { name: "Slug" } }] },
+  });
+  const burned = tx([], {
+    type: "COMPRESSED_NFT_BURN",
+    feePayer: OTHER,
+    events: { compressed: [{ ...event, type: "COMPRESSED_NFT_BURN", oldLeafDelegate: OTHER }] },
+  });
+  const rows = rowsFor(minted, burned);
+  assert.deepEqual(rows.map((r) => `${r.type} ${r.direction} ${r.amount}`), ["AIRDROP In 1", "BURN Out 1"]);
+  assert.equal(rows[0].asset, "Slug");
+});
+
+test("every transaction has a row, even one that changed nothing or failed", () => {
+  const nothing = tx([], { feePayer: OTHER, type: "NFT_SALE" });
+  const failed = tx([sol(ME, -5000)], { type: "FAILED", description: "Failed transaction" });
+  const rows = rowsFor(nothing, failed);
+  assert.deepEqual(rows.map((r) => r.txSignature), [nothing.signature, failed.signature]);
+  assert.deepEqual(brief(rows), ["NO_CHANGE  0 ", "FEE Out 0.000005 SOL"]);
+  assert.equal(rows[1].description, "Network fee: Failed transaction");
+});
+
+test("spam and dust are marked and stay in the export", () => {
+  const spam = tx([token(ME, COIN, "1000000")], { feePayer: OTHER });
+  const dust = tx([sol(ME, 1)], { feePayer: OTHER });
+  const real = tx([sol(ME, 1_000_000_000)], { feePayer: OTHER });
+  assert.deepEqual(csvRows(rowsFor(spam, dust, real)).map((r) => r.Flag), ["Possible spam", "Dust", ""]);
+  // The same coin is not spam for a wallet that trades it.
+  const traded = tx([sol(ME, -5000), token(ME, COIN, "-5")]);
+  assert.equal(rowsFor(spam, traded)[0].flag, "");
+});
+
+test("amounts are plain, exact digits with the full address beside the name", () => {
+  assert.equal(decimalString(BigInt(1), 9), "0.000000001");
+  assert.equal(decimalString(BigInt("-123456789012345678901"), 9), "123456789012.345678901");
+  assert.equal(decimalString(BigInt(1500000), 6), "1.5");
+  assert.equal(decimalString(BigInt(7), 0), "7");
+  const [row] = csvRows(rowsFor(tx([token(ME, USDC, "1")], { feePayer: OTHER })));
+  assert.deepEqual([row.Asset, row["Asset Address"], row.Amount], ["USDC", USDC, "0.000001"]);
+});
+
+test("a copycat token cannot pass for the real one, or run as a formula", () => {
+  const names = new Map([
+    [COIN, { address: COIN, symbol: "USDC", name: "USD Coin" }],
+    [NFT, { address: NFT, symbol: '=HYPERLINK("x")', name: "" }],
+  ]);
+  assert.equal(assetName(COIN, names), "USDC (not the real USDC)");
+  const events = mapTransactionsToTaxEvents([tx([token(ME, NFT, "10")])], ME, names);
+  assert.match(generateCsv(events), /'=HYPERLINK/);
+});
+
+test("tiny amounts stay readable on screen", () => {
+  assert.equal(formatAmount("0.000000001"), "0.000000001");
+  assert.equal(formatAmount("0.00012345"), "0.00012");
+  assert.equal(formatAmount("1234567.891234"), "1,234,567.8912");
+  assert.equal(formatAmount("5"), "5");
+});
+
+test("opening balance plus every row equals the closing balance", () => {
+  const txs = [
+    tx([sol(ME, 10_000_000_000)], { feePayer: OTHER }),
+    tx([sol(ME, -(2_000_000_000 + RENT + 5000)), token(ME, COIN, "777", 3, RENT)], { type: "SWAP" }),
+    tx([sol(ME, -(1_000_000_000 + RENT + 5000)), token(ME, WSOL, "1000000000", 9, 1_000_000_000 + RENT)]),
+    tx([sol(ME, -5000), token(ME, WSOL, "-400000000", 9, -400_000_000), token(ME, USDC, "40000000")], { type: "SWAP" }),
+    tx([sol(ME, RENT - 5000), token(ME, COIN, "-777", 3, -RENT)], { type: "BURN" }),
+    tx([sol(ME, -7000)], { type: "FAILED", fee: 7000 }),
+  ];
+  const total = (asset: string, decimals: number) =>
+    csvRows(rowsFor(...txs))
+      .filter((r) => r["Asset Address"] === asset)
+      .reduce((sum, r) => {
+        const [whole, fraction = ""] = r.Amount.split(".");
+        const raw = BigInt(whole + fraction.padEnd(decimals, "0"));
+        return r.Direction === "Out" ? sum - raw : sum + raw;
+      }, BigInt(0));
+  const native = txs.reduce((sum, t) => sum + (t.accountData.find((a) => a.account === ME)?.nativeBalanceChange ?? 0), 0);
+  assert.equal(total("", 9), BigInt(native + 600_000_000)); // 0.6 SOL is still wrapped
+  assert.equal(total(COIN, 3), BigInt(0));
+  assert.equal(total(USDC, 6), BigInt(40_000_000));
+});
+
+test("the history is read to an empty page and includes failed transactions' fees", async () => {
+  const pages = [[tx([sol(ME, 1)]), tx([sol(ME, 2)])], [tx([sol(ME, 3)])], []];
+  const asked: URL[] = [];
+  const realFetch = globalThis.fetch;
+  const realTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = ((run: () => void) => realTimeout(run, 0)) as typeof setTimeout;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (!init?.body) {
+      asked.push(new URL(url));
+      return Response.json(pages[asked.length - 1]);
+    }
+    const { method, params } = JSON.parse(String(init.body));
+    if (method === "getSignaturesForAddress") {
+      return Response.json({
+        result: params[1].before ? [] : [{ signature: "OK", err: null }, { signature: "BAD1", err: {} }, { signature: "BAD2", err: {} }],
+      });
+    }
+    return Response.json({
+      result: {
+        slot: 1,
+        blockTime: DAY,
+        meta: { fee: 6000, preBalances: [10000], postBalances: [4000] },
+        transaction: { message: { accountKeys: [params[0] === "BAD1" ? ME : OTHER] } },
+      },
+    });
+  }) as typeof fetch;
+  try {
+    const history = await fetchAllTransactions(ME, "fake-key");
+    assert.equal(history.length, 3);
+    assert.equal(asked[0].searchParams.get("token-accounts"), "balanceChanged");
+    assert.equal(asked[1].searchParams.get("before-signature"), pages[0][1].signature);
+    const failed = await fetchFailedTransactions(ME, "fake-key");
+    assert.deepEqual(failed.map((t) => t.signature), ["BAD1"]);
+    assert.deepEqual(brief(rowsFor(...failed)), ["FEE Out 0.000006 SOL"]);
+  } finally {
+    globalThis.fetch = realFetch;
+    globalThis.setTimeout = realTimeout;
+  }
+});
