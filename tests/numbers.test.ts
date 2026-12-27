@@ -419,3 +419,42 @@ test("the price file gives each day its own close and never a neighbour's", () =
   assert.equal(at("2024-03-01T12:00:00Z"), 12);
   assert.equal(at("2024-03-02T00:00:00Z"), null);
 });
+
+test("a fee taken out of a burn refund is its own payment", () => {
+  const burn = tx([sol(ME, 9_995_000), token(ME, NFT, "-1", 0), sol("service", 509_600)], {
+    type: "BURN",
+    nativeTransfers: [{ fromUserAccount: ME, toUserAccount: "service", amount: 509_600 }],
+    tokenTransfers: [{ fromUserAccount: ME, toUserAccount: "", mint: NFT, tokenStandard: "NonFungible" }],
+  });
+  const rows = mapTransactionsToTaxEvents([burn], ME, new Map(), prices);
+  assert.deepEqual(rows.filter((r) => r.asset === "SOL").map((r) => [r.type, r.direction, r.amount]), [
+    ["TRANSFER_OUT", "Out", "0.0005096"],
+    ["RENT_RETURNED", "In", "0.0105096"],
+    ["FEE", "Out", "0.000005"],
+  ]);
+});
+
+test("a deposit somebody else paid for this wallet's account is not charged to it", () => {
+  const sent = tx([sol(ME, -1_005_000), token(ME, COIN, "12", 2, RENT), sol("third", 1_000_000)], {
+    nativeTransfers: [
+      { fromUserAccount: OTHER, toUserAccount: `${ME.slice(0, 4)}-${COIN.slice(0, 4)}`, amount: RENT },
+      { fromUserAccount: ME, toUserAccount: "third", amount: 1_000_000 },
+    ],
+  });
+  const rows = mapTransactionsToTaxEvents([sent], ME, new Map(), prices).filter((r) => r.asset === "SOL");
+  assert.deepEqual(rows.map((r) => [r.direction, r.amount]), [["Out", "0.001"], ["Out", "0.000005"]]);
+});
+
+test("a change with no owner named does not count before the account was this wallet's", () => {
+  const unnamed = token("", COIN, "12", 2);
+  unnamed.account = unnamed.tokenBalanceChanges[0].tokenAccount = "aux";
+  const named = token(ME, COIN, "5", 2);
+  named.account = named.tokenBalanceChanges[0].tokenAccount = "aux";
+  const history = [
+    tx([unnamed], { feePayer: OTHER }),
+    tx([named], { feePayer: OTHER }),
+    tx([unnamed], { feePayer: OTHER }),
+  ].map((t) => slim(t, ME));
+  const rows = mapTransactionsToTaxEvents(history, ME, new Map(), prices);
+  assert.deepEqual(rows.map((r) => r.amount), ["0", "0.05", "0.12"]);
+});

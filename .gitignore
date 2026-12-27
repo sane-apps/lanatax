@@ -46,4 +46,5 @@ outputs/
 
 # daily price job
 /prices.log
-/.published-commit
+/.published
+/.publish.lock

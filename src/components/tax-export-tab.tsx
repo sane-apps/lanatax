@@ -97,7 +97,7 @@ export function TaxExportTab({
                     Proceeds
                     <span className="ml-1 cursor-help text-[#06B6D4]">&#9432;</span>
                   </th>
-                  <th className="hidden pb-[8px] text-right sm:table-cell" title="Estimated market value at the end of that day (UTC)">
+                  <th className="hidden pb-[8px] text-right sm:table-cell" title="Estimated value at that day's SOL close (UTC). In a trade, a token without a price takes the value of what it was traded for.">
                     Value
                     <span className="ml-1 cursor-help text-[#06B6D4]">&#9432;</span>
                   </th>

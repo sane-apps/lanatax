@@ -38,7 +38,7 @@ export function mapTransactionsToTaxEvents(
 
   return oldestFirst(transactions).flatMap((tx) => {
     const price = solPrices ? getSOLPrice(solPrices, tx.timestamp) : null;
-    return mapTransaction(tx, wallet, burnRefund(tx, walletChange(tx, wallet, known)), tokenMap, price, used);
+    return mapTransaction(tx, wallet, burnRefund(tx, wallet, walletChange(tx, wallet, known)), tokenMap, price, used);
   });
 }
 
@@ -180,7 +180,7 @@ function bidValue(tx: HeliusTransaction, main: Movement[], solPrice: number | nu
 }
 
 /** SOL that comes back when the wallet burns its own NFTs is a deposit, not a sale. */
-function burnRefund(tx: HeliusTransaction, change: WalletChange): WalletChange {
+function burnRefund(tx: HeliusTransaction, wallet: string, change: WalletChange): WalletChange {
   const out = change.movements.filter((m) => m.raw < ZERO);
   const refund = change.movements.find((m) => m.kind === "SOL" && m.raw > ZERO);
   const burned = (m: Movement) =>
@@ -190,12 +190,17 @@ function burnRefund(tx: HeliusTransaction, change: WalletChange): WalletChange {
   if (tx.type === "NFT_SALE" || refund.raw > LARGEST_BURN_REFUND * BigInt(out.length)) return change;
 
   const deposits = change.movements.filter((m) => m.kind === "RENT").reduce((sum, m) => sum + m.raw, refund.raw);
+  // Burning services take their fee out of the refund. That part was paid, not returned.
+  const paid = (tx.nativeTransfers ?? [])
+    .filter((t) => t.fromUserAccount === wallet && t.toUserAccount !== wallet)
+    .reduce((sum, t) => sum + BigInt(t.amount), ZERO);
   return {
     ...change,
     burned: true,
     movements: [
       ...change.movements.filter((m) => m !== refund && m.kind !== "RENT"),
-      { kind: "RENT", mint: "", raw: deposits, decimals: 9 },
+      { kind: "RENT", mint: "", raw: deposits + paid, decimals: 9 },
+      ...(paid > ZERO ? [{ kind: "SOL" as const, mint: "", raw: -paid, decimals: 9 }] : []),
     ],
   };
 }

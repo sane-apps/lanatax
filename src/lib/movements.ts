@@ -39,6 +39,8 @@ export function abs(value: bigint): bigint {
 export interface Known {
   /** Token accounts the wallet has owned. */
   accounts: Set<string>;
+  /** Balance changes with no owner named, in an account that was the wallet's by then. */
+  unnamed: Set<string>;
   /** Small deposits the wallet paid into an account and later got back in full. */
   deposits: Set<string>;
   /** Burns of compressed NFTs the wallet held. The burn does not name the owner. */
@@ -70,7 +72,7 @@ function standardAccountOf(wallet: string): (mint: string) => string | null {
 }
 
 export function knownFrom(transactions: HeliusTransaction[], wallet: string): Known {
-  const known: Known = { accounts: new Set(), deposits: new Set(), burns: new Set() };
+  const known: Known = { accounts: new Set(), unnamed: new Set(), deposits: new Set(), burns: new Set() };
   const opened = new Set<string>();
   const held = new Set<string>();
   const standardAccount = standardAccountOf(wallet);
@@ -95,6 +97,10 @@ export function knownFrom(transactions: HeliusTransaction[], wallet: string): Kn
     for (const transfer of tx.tokenTransfers ?? []) {
       if (transfer.fromUserAccount === wallet && transfer.fromTokenAccount) known.accounts.add(transfer.fromTokenAccount);
       if (transfer.toUserAccount === wallet && transfer.toTokenAccount) known.accounts.add(transfer.toTokenAccount);
+    }
+    // Only what is known up to here counts: an account can have had another owner before.
+    for (const { tokenAccount, userAccount } of (tx.accountData ?? []).flatMap((a) => a.tokenBalanceChanges ?? [])) {
+      if (!userAccount && known.accounts.has(tokenAccount)) known.unnamed.add(`${tx.signature}:${tokenAccount}`);
     }
     for (const event of tx.events?.compressed ?? []) {
       if (event.newLeafOwner === wallet) held.add(event.assetId);
@@ -148,7 +154,7 @@ export function walletChange(tx: HeliusTransaction, wallet: string, known: Known
       const mine =
         change.userAccount === wallet ||
         // Records from before late 2021 often leave the owner out.
-        (!change.userAccount && known.accounts.has(change.tokenAccount)) ||
+        known.unnamed.has(`${tx.signature}:${change.tokenAccount}`) ||
         (soldHere && raw < ZERO && known.accounts.has(change.tokenAccount));
       if (!mine) continue;
       if (isSOLMint(change.mint)) {
@@ -197,10 +203,17 @@ function rentChange(
   let ownDeposits = -wrappedSol; // a wrapped SOL account also holds the SOL itself
   let paid = ZERO;
   let returned = ZERO;
-  for (const { account, nativeBalanceChange } of tx.accountData ?? []) {
+  for (const { account, nativeBalanceChange, tokenBalanceChanges } of tx.accountData ?? []) {
     if (account === wallet || nativeBalanceChange === 0) continue;
     const size = Math.abs(nativeBalanceChange);
     if (known.accounts.has(account)) {
+      if (nativeBalanceChange > 0 && flow.paidTo(account) === 0) {
+        // Somebody else paid to open it, so all that is ours is wrapped SOL.
+        for (const change of tokenBalanceChanges ?? []) {
+          if (isSOLMint(change.mint)) ownDeposits += BigInt(change.rawTokenAmount.tokenAmount);
+        }
+        continue;
+      }
       ownDeposits += BigInt(nativeBalanceChange);
       continue;
     }
