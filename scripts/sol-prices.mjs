@@ -5,19 +5,22 @@
 // The close of a day is our own calculation from trades recorded on the Solana
 // blockchain: the median of the last 15 SOL trades against USDC before midnight
 // UTC, all within the last 30 minutes, in the first pool below that has at
-// least 8 of them. No exchange or price site's data is published.
-// One day costs one to three Helius calls (100 credits each).
+// least 8 of them. A second pool must agree within 1%, and an outside rate must
+// be near, or the day is not added. No exchange or price site's data is
+// published. One day costs two or three Helius calls (100 credits each).
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const DAY = 86_400_000;
 const SOL = "So11111111111111111111111111111111111111112";
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+// Each pool with the owner of its two vaults.
 const POOLS = [
-  "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE", // Orca, 0.05% fee
-  "3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv", // Raydium concentrated
-  "58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2", // Raydium
+  ["Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE", "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE"], // Orca, 0.05% fee
+  ["3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv", "3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv"], // Raydium concentrated
+  ["58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2", "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1"], // Raydium
 ];
+const POOLS_AGREE = 0.01;
 const WINDOW = 30 * 60;
 const FEWEST = 8;
 const LATEST = 15;
@@ -28,19 +31,19 @@ const CHECK_LIMIT = 0.08;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
 
-/** Everyone whose SOL and dollars moved opposite ways in one transaction traded. */
-export function tradesIn(transactions, end) {
+/** One price per transaction, from what the pool itself gained and gave. */
+export function tradesIn(transactions, vaultOwner, end) {
   return transactions.flatMap((tx) => {
-    const owners = {};
+    if (tx.transactionError) return [];
+    const pool = { [SOL]: 0, [USDC]: 0 };
     for (const change of (tx.accountData ?? []).flatMap((a) => a.tokenBalanceChanges ?? [])) {
-      if (change.mint !== SOL && change.mint !== USDC) continue;
-      const owner = (owners[change.userAccount] ??= { [SOL]: 0, [USDC]: 0 });
-      owner[change.mint] += Number(change.rawTokenAmount.tokenAmount);
+      if (change.userAccount === vaultOwner && change.mint in pool) {
+        pool[change.mint] += Number(change.rawTokenAmount.tokenAmount);
+      }
     }
-    return Object.values(owners)
-      .map((o) => ({ sol: o[SOL] / 1e9, usd: o[USDC] / 1e6 }))
-      .filter((o) => o.sol * o.usd < 0 && Math.abs(o.usd) > 5)
-      .map((o) => ({ price: -o.usd / o.sol, before: end - tx.timestamp }));
+    const sol = pool[SOL] / 1e9;
+    const usd = pool[USDC] / 1e6;
+    return sol * usd < 0 && Math.abs(usd) > 5 ? [{ price: -usd / sol, before: end - tx.timestamp }] : [];
   });
 }
 
@@ -77,28 +80,34 @@ async function getJson(url, tries = 6) {
 
 async function dayClose(day, key) {
   const end = day / 1000 + 86_400;
-  for (const pool of POOLS) {
+  const closes = [];
+  for (const [pool, vaultOwner] of POOLS) {
     const found = await getJson(
       `https://api.helius.xyz/v0/addresses/${pool}/transactions?api-key=${key}&limit=100&lt-time=${end}`
     );
-    const close = closeOf(tradesIn(found ?? [], end));
-    if (close != null) return close;
+    const close = closeOf(tradesIn(found ?? [], vaultOwner, end));
+    if (close != null) closes.push(close);
+    if (closes.length === 2) break;
     await wait(600);
   }
-  return null;
+  return agreed(closes, iso(day));
 }
 
-async function check(day, close) {
-  const rates = await getJson(
-    `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@${iso(day + DAY)}/v1/currencies/sol.min.json`
-  );
-  const other = rates?.sol?.usd;
-  if (!other) return "no second source";
-  const gap = Math.abs(close / other - 1);
-  if (gap > CHECK_LIMIT) {
-    throw new Error(`${iso(day)}: our close ${close} is ${(gap * 100).toFixed(1)}% away from the second source, not added`);
+/** The first close, if the second one backs it up. */
+export function agreed(closes, name) {
+  if (closes.length < 2) throw new Error(`${name}: too few trades found for a close backed by two pools`);
+  const gap = Math.abs(closes[0] / closes[1] - 1);
+  if (!(gap <= POOLS_AGREE)) throw new Error(`${name}: two pools disagree, ${closes.join(" and ")}, not added`);
+  return closes[0];
+}
+
+/** Stops when the outside rate is missing as well as when it is far away. */
+export function checked(close, rate, name) {
+  const gap = Math.abs(close / rate - 1);
+  if (!(rate > 0 && gap <= CHECK_LIMIT)) {
+    throw new Error(`${name}: our close ${close} could not be confirmed by the outside rate (${rate ?? "missing"}), not added`);
   }
-  return `${(gap * 100).toFixed(1)}% from the second source`;
+  return `${(gap * 100).toFixed(1)}% from the outside rate`;
 }
 
 async function main() {
@@ -112,8 +121,10 @@ async function main() {
     const day = Date.parse(file.start) + file.prices.length * DAY;
     if (day >= today) break;
     const close = await dayClose(day, key);
-    if (close == null) throw new Error(`${iso(day)}: too few trades found for a close`);
-    console.log(iso(day), close, await check(day, close));
+    const rates = await getJson(
+      `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@${iso(day + DAY)}/v1/currencies/sol.min.json`
+    );
+    console.log(iso(day), close, checked(close, rates?.sol?.usd, iso(day)));
     file.prices.push(close);
     file.updated = iso(day);
     writeFileSync(path, JSON.stringify(file) + "\n");
