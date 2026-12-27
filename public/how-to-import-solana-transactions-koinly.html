@@ -343,15 +343,18 @@
         <div class="option-card">
             <h2>CSV Columns <span class="badge">What LanaTax exports</span></h2>
             <p>The LanaTax CSV has the columns below. Koinly's own CSV templates may use other column names, so check its import screen and match the columns if it asks.</p>
-            <div class="code-block">Date: date and time of the transaction
-Type: BUY, SELL, TRANSFER_IN, TRANSFER_OUT, AIRDROP, STAKE, NFT_SALE and others
-Asset: token symbol
+            <div class="code-block">Date (UTC): date and time of the transaction
+Type: BUY, SELL, TRANSFER_IN, TRANSFER_OUT, AIRDROP, STAKE, NFT_SALE, FEE and others
+Direction: In or Out
+Asset: token name
+Asset Address: full token address, blank for SOL
 Amount: quantity
 Cost Basis (USD): estimate, or N/A
 Proceeds (USD): estimate, or N/A
-Fee (SOL): network fee
+Value (USD): estimated market value that day, or N/A
 Transaction ID: Solana transaction signature
-Description: short summary</div>
+Description: short summary
+Flag: marks likely spam and dust</div>
             <p>Koinly uses the TxHash field to deduplicate transactions, so if you import the same wallet multiple times (via direct sync and CSV), Koinly will merge duplicates rather than double-count them. That said, it's cleaner to use one method consistently per wallet.</p>
         </div>
 
@@ -369,7 +372,7 @@ Description: short summary</div>
         </div>
 
         <div class="info-box">
-            <strong>Compatibility note:</strong> LanaTax exports are designed to work with Koinly, CoinLedger, and most major tax tools that accept CSV imports. The CSV has Date, Type, Asset, Amount, Cost Basis (USD), Proceeds (USD), Fee (SOL), Transaction ID and Description columns. If your tax tool has specific column name requirements, the CSV is plain text and easy to adapt in any spreadsheet application.
+            <strong>Compatibility note:</strong> LanaTax exports are designed to work with Koinly, CoinLedger, and most major tax tools that accept CSV imports. The CSV has Date (UTC), Type, Direction, Asset, Asset Address, Amount, Cost Basis (USD), Proceeds (USD), Value (USD), Transaction ID, Description and Flag columns. If your tax tool has specific column name requirements, the CSV is plain text and easy to adapt in any spreadsheet application.
         </div>
 
         <div style="text-align: center; margin-top: 40px;">

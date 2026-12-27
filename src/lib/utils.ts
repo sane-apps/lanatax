@@ -10,6 +10,11 @@ export function formatAddress(address: string, chars = 4): string {
   return `${address.slice(0, chars)}...${address.slice(-chars)}`;
 }
 
+/** Text written by strangers, without hidden characters or line breaks. */
+export function cleanText(text: string): string {
+  return text.normalize("NFKC").replace(/\s+/g, " ").replace(/\p{C}/gu, "").trim();
+}
+
 /** Shortens a plain decimal string for the screen without hiding tiny amounts. */
 export function formatAmount(amount: string): string {
   const [whole, fraction = ""] = amount.split(".");

@@ -193,6 +193,16 @@ test("a copycat token cannot pass for the real one, or run as a formula", () => 
   assert.equal(assetName(COIN, names), "USDC (not the real USDC)");
   const events = mapTransactionsToTaxEvents([tx([token(ME, NFT, "10")])], ME, names);
   assert.match(generateCsv(events), /'=HYPERLINK/);
+
+  const named = (symbol: string) => assetName(COIN, new Map([[COIN, { address: COIN, symbol, name: "" }]]));
+  // A line break, a Cyrillic letter, a hidden character, a dollar sign, another real one.
+  for (const fake of ["USDC\n", "USD\u0421", "US\u200bDC", "$usdc", "USD1", "S0L", "ＵＳＤＣ"]) {
+    assert.match(named(fake), /\(not the real (USDC|USD1|SOL)\)$/, JSON.stringify(fake));
+  }
+  assert.equal(named("Bonk"), "Bonk");
+  const broken = { ...events[0], asset: "=1+1\n2", description: "=1+1\n2" };
+  const [row] = csvRows([broken]);
+  assert.deepEqual([row.Asset, row.Description], ["'=1+1\n2", "'=1+1 2"]);
 });
 
 test("tiny amounts stay readable on screen", () => {

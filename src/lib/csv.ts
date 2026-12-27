@@ -1,5 +1,6 @@
 import Papa from "papaparse";
 import type { TaxEvent } from "./types";
+import { cleanText } from "./utils";
 
 function header(note?: string): string {
   return [
@@ -27,12 +28,13 @@ export function generateCsv(events: TaxEvent[], note?: string): string {
     "Proceeds (USD)": usd(e.proceedsUsd),
     "Value (USD)": usd(e.valueUsd),
     "Transaction ID": e.txSignature,
-    Description: e.description,
+    Description: cleanText(e.description),
     Flag: e.flag,
   }));
 
-  // Token names come from strangers, so never let one run as a formula.
-  const csv = Papa.unparse(rows, { escapeFormulae: true });
+  // Token names come from strangers, so never let one run as a formula. The
+  // built-in pattern misses text with a line break in it, this one does not.
+  const csv = Papa.unparse(rows, { escapeFormulae: /^\s*[=+\-@\t\r\n＝＋－＠]/ });
   return header(note) + csv;
 }
 

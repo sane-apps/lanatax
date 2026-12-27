@@ -52,7 +52,7 @@
       "name": "What columns are in the LanaTax CSV?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Date, Type, Asset, Amount, Cost Basis (USD), Proceeds (USD), Fee (SOL), Transaction ID and Description. A few comment lines at the top say the file is for information only and is not tax advice."
+        "text": "Date (UTC), Type, Direction, Asset, Asset Address, Amount, Cost Basis (USD), Proceeds (USD), Value (USD), Transaction ID, Description and Flag. A few comment lines at the top say the file is for information only and is not tax advice."
       }
     },
     {
@@ -354,7 +354,7 @@
         </div>
 
         <div class="info-box">
-            <strong>What's in the CSV?</strong> Each row has the date and time, the type (BUY, SELL, TRANSFER_IN, TRANSFER_OUT, AIRDROP, STAKE, NFT_SALE and others), the asset, the amount, estimated cost basis and proceeds in USD (N/A where LanaTax can't price it), the fee in SOL, the transaction ID and a description. Each export covers the tax year you pick.
+            <strong>What's in the CSV?</strong> Each row has the date and time, the type (BUY, SELL, TRANSFER_IN, TRANSFER_OUT, AIRDROP, STAKE, NFT_SALE and others), whether it came in or went out, the asset and its full address, the amount, estimated cost basis, proceeds and value in USD (N/A where LanaTax can't price it), the transaction ID and a description. Network fees your wallet paid are separate FEE rows. Likely spam and dust are marked in the Flag column. Each export covers the tax year you pick.
         </div>
 
         <div class="warning-box">
@@ -364,7 +364,7 @@
         <div class="option-card faq">
             <h2>Questions</h2>
             <h3>What columns are in the LanaTax CSV?</h3>
-            <p>Date, Type, Asset, Amount, Cost Basis (USD), Proceeds (USD), Fee (SOL), Transaction ID and Description. A few comment lines at the top say the file is for information only and is not tax advice.</p>
+            <p>Date (UTC), Type, Direction, Asset, Asset Address, Amount, Cost Basis (USD), Proceeds (USD), Value (USD), Transaction ID, Description and Flag. A few comment lines at the top say the file is for information only and is not tax advice.</p>
             <h3>Why do some rows say N/A for USD values?</h3>
             <p>LanaTax estimates USD values from daily SOL prices on CoinGecko. It can't price token-to-token swaps, and the free price data only covers the last 365 days, so those rows say N/A.</p>
             <h3>Which dates does the export cover?</h3>
