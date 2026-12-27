@@ -109,6 +109,9 @@ export function slim(tx: HeliusTransaction, wallet: string): HeliusTransaction {
     slot: tx.slot,
     timestamp: tx.timestamp,
     transactionError: tx.transactionError,
+    nativeTransfers: (tx.nativeTransfers ?? []).filter(
+      (t) => t.amount > 0 && (t.fromUserAccount === wallet || t.toUserAccount === wallet)
+    ),
     tokenTransfers: (tx.tokenTransfers ?? []).filter((t) => mints.has(t.mint)).map((t) => ({
       fromUserAccount: t.fromUserAccount,
       toUserAccount: t.toUserAccount,
@@ -194,6 +197,7 @@ export async function fetchFailedTransactions(
         slot: tx.slot,
         timestamp: tx.blockTime,
         transactionError: "failed",
+        nativeTransfers: [],
         tokenTransfers: [],
         accountData: [
           {

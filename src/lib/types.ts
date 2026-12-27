@@ -10,6 +10,7 @@ export interface HeliusTransaction {
   timestamp: number;
   /** The chain kept no time for its first months, so this one is worked out. */
   dateEstimated?: boolean;
+  nativeTransfers: NativeTransfer[];
   tokenTransfers: TokenTransfer[];
   accountData: AccountData[];
   transactionError: string | null;
@@ -33,6 +34,12 @@ export type HeliusTransactionType =
   | "FAILED"
   | "UNKNOWN"
   | (string & {});
+
+export interface NativeTransfer {
+  fromUserAccount: string;
+  toUserAccount: string;
+  amount: number;
+}
 
 export interface TokenTransfer {
   fromUserAccount: string | null;
@@ -88,6 +95,7 @@ export type TaxEventType =
   | "FEE"
   | "NFT_PURCHASE"
   | "NFT_SALE"
+  | "SALE_PROCEEDS"
   | "STAKE"
   | "UNSTAKE"
   | "MINT"

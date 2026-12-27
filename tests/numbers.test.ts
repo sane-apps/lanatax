@@ -50,6 +50,10 @@ function tx(accountData: AccountData[], more: Partial<HeliusTransaction> = {}): 
     feePayer: ME,
     slot: count,
     timestamp: DAY + count,
+    // Stands in for the feed: the wallet pays every account that gains, unless a test says otherwise.
+    nativeTransfers: accountData
+      .filter((a) => a.account !== ME && a.nativeBalanceChange > 0)
+      .map((a) => ({ fromUserAccount: more.feePayer ?? ME, toUserAccount: a.account, amount: a.nativeBalanceChange })),
     tokenTransfers: [],
     accountData,
     transactionError: null,
@@ -184,12 +188,40 @@ test("a listing deposit that comes back is not part of the sale price", () => {
     type: "NFT_SALE",
     feePayer: OTHER,
     events: { nft },
+    nativeTransfers: [{ fromUserAccount: OTHER, toUserAccount: ME, amount: 500_000_000 }],
   });
   const rows = rowsFor(listed, sold);
   assert.deepEqual(rows.map((r) => `${r.type} ${r.amount}`), [
     "RENT_PAID 0.00223416", "FEE 0.000005", "BUY 0.5", "NFT_SALE 1", "RENT_RETURNED 0.00223416",
   ]);
   assert.equal(rows[3].proceedsUsd, 50);
+});
+
+test("a payment, a stake or somebody else's deposit is not this wallet's deposit", () => {
+  const paid = tx([sol(ME, -5_005_000), sol("Friend", 5_000_000)], { source: "SYSTEM_PROGRAM" });
+  const friendSpends = tx([sol("Friend", -5_000_000)], { feePayer: "Friend" });
+  assert.deepEqual(brief(rowsFor(paid, friendSpends)).slice(0, 1), ["TRANSFER_OUT Out 0.005 SOL"]);
+
+  const stake = tx([sol(ME, -10_005_000), sol("Stake", 10_000_000)], { type: "STAKE_SOL", source: "STAKE_PROGRAM" });
+  const unstake = tx([sol(ME, 9_995_000), sol("Stake", -10_000_000)], { type: "WITHDRAW", source: "STAKE_PROGRAM" });
+  assert.deepEqual(brief(rowsFor(stake, unstake)).filter((r) => !r.startsWith("FEE")), [
+    "STAKE Out 0.01 SOL", "UNSTAKE In 0.01 SOL",
+  ]);
+
+  const bid = tx([sol(ME, -1_000_005_000), sol("Escrow", 1_000_000_000), sol("Bid", 1_795_680)], {
+    type: "NFT_BID",
+    nativeTransfers: [
+      { fromUserAccount: ME, toUserAccount: "Escrow", amount: 1_000_000_000 },
+      { fromUserAccount: "Market", toUserAccount: "Bid", amount: 1_795_680 },
+    ],
+  });
+  const ended = tx([sol("Bid", -1_795_680)], { type: "NFT_SALE", feePayer: OTHER });
+  assert.equal(brief(rowsFor(bid, ended))[0], "TRANSFER_OUT Out 1 SOL");
+});
+
+test("tokens sold out of a marketplace listing show their proceeds", () => {
+  const rows = rowsFor(tx([sol(ME, 35_672_000)], { type: "CLOSE_ITEM", feePayer: OTHER }));
+  assert.deepEqual([rows[0].type, rows[0].proceedsUsd?.toFixed(4)], ["SALE_PROCEEDS", "3.5672"]);
 });
 
 test("an NFT won with an earlier bid is a purchase at the sale price", () => {

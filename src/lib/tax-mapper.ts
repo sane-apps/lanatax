@@ -50,12 +50,12 @@ function mapTransaction(
   solPrice: number | null,
   used: Set<string>
 ): TaxEvent[] {
+  const dateNote = tx.dateEstimated ? "Date estimated, the chain has none for this one. " : "";
+  const what = tx.description || readableType(tx.type);
   const base = {
     date: new Date(tx.timestamp * 1000),
     txSignature: tx.signature,
-    description:
-      (tx.dateEstimated ? "Date estimated, the chain has none for this one. " : "") +
-      (tx.description || readableType(tx.type)),
+    description: dateNote + what,
   };
   const main = change.movements.filter((m) => m.kind !== "RENT");
   const trade = isTrade(tx, change, main);
@@ -67,7 +67,7 @@ function mapTransaction(
     const value = marketValue(m, solPrice);
     // A bid is paid into escrow first, so the NFT can arrive on its own later.
     const bidUsd = type === "NFT_PURCHASE" && !trade ? bidValue(tx, main, solPrice) : null;
-    const traded = tradeValues ? tradeValues.get(m) ?? null : type === "NFT_SALE" ? value : bidUsd;
+    const traded = tradeValues ? tradeValues.get(m) ?? null : isSaleProceeds(type) ? value : bidUsd;
     return {
       ...base,
       type,
@@ -76,7 +76,7 @@ function mapTransaction(
       assetAddress: m.mint,
       amount: decimalString(m.raw, m.decimals),
       costBasisUsd: (trade || type === "NFT_PURCHASE") && incoming ? traded : null,
-      proceedsUsd: (trade && !incoming) || (!trade && type === "NFT_SALE") ? traded : null,
+      proceedsUsd: (trade && !incoming) || (!trade && isSaleProceeds(type)) ? traded : null,
       valueUsd: value ?? traded,
       flag: flagFor(m, change.paidFee, value, tokenMap, used),
     };
@@ -93,7 +93,7 @@ function mapTransaction(
     proceedsUsd: null,
     valueUsd: solPrice != null ? toNumber(raw, 9) * solPrice : null,
     flag: "",
-    description,
+    description: dateNote + description,
   });
 
   for (const m of change.movements) {
@@ -106,8 +106,8 @@ function mapTransaction(
   }
 
   if (change.fee > ZERO) {
-    const what = events.length === 0 ? `: ${base.description}` : "";
-    events.push(solRow("FEE", -change.fee, `Network fee${what}`));
+    const reason = events.length === 0 ? `: ${what}` : "";
+    events.push(solRow("FEE", -change.fee, `Network fee${reason}`));
   }
 
   if (events.length === 0) {
@@ -155,7 +155,13 @@ function plainType(tx: HeliusTransaction, wallet: string, m: Movement, change: W
     if (incoming && !paidFee && !senderOf(tx, wallet, m.mint)) return "AIRDROP";
   }
   if (incoming && tx.type === "NFT_SALE" && tx.events?.nft?.seller === wallet && m.kind !== "NFT") return "NFT_SALE";
+  if (incoming && !paidFee && m.kind === "SOL" && /^(CLOSE|BUY)_ITEM$/.test(tx.type)) return "SALE_PROCEEDS";
   return incoming ? "TRANSFER_IN" : "TRANSFER_OUT";
+}
+
+/** Payment for something that a marketplace was already holding. */
+function isSaleProceeds(type: TaxEventType): boolean {
+  return type === "NFT_SALE" || type === "SALE_PROCEEDS";
 }
 
 function isBuyer(tx: HeliusTransaction, wallet: string): boolean {

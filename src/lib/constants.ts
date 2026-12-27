@@ -35,6 +35,7 @@ export const TAX_TYPE_LABELS: Record<string, string> = {
   FEE: "Fee",
   NFT_PURCHASE: "NFT Purchase",
   NFT_SALE: "NFT Sale",
+  SALE_PROCEEDS: "Sale Proceeds",
   STAKE: "Stake",
   UNSTAKE: "Unstake",
   MINT: "Mint",

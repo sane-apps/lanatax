@@ -1,5 +1,5 @@
 import { isSOLMint } from "./prices";
-import type { AccountData, HeliusTransaction } from "./types";
+import type { HeliusTransaction } from "./types";
 
 /**
  * What one transaction did to one wallet, taken from the balance changes the
@@ -53,15 +53,17 @@ export function knownFrom(transactions: HeliusTransaction[], wallet: string): Kn
   const held = new Set<string>();
 
   for (const tx of oldestFirst(transactions)) {
+    const flow = solFlow(tx, wallet);
+    const payment = /STAKE/.test(tx.type + tx.source) || (tx.type === "TRANSFER" && tx.source === "SYSTEM_PROGRAM");
     for (const { account, nativeBalanceChange, tokenBalanceChanges } of tx.accountData ?? []) {
       for (const change of tokenBalanceChanges ?? []) {
         if (change.userAccount === wallet) known.accounts.add(change.tokenAccount);
       }
       if (account === wallet) continue;
       const deposit = `${account}:${Math.abs(nativeBalanceChange)}`;
-      if (nativeBalanceChange > 0 && nativeBalanceChange <= LARGEST_DEPOSIT && tx.feePayer === wallet) {
-        opened.add(deposit);
-      } else if (nativeBalanceChange < 0 && opened.has(deposit)) {
+      if (nativeBalanceChange > 0 && nativeBalanceChange <= LARGEST_DEPOSIT && !payment) {
+        if (flow.paidTo(account) === nativeBalanceChange) opened.add(deposit);
+      } else if (nativeBalanceChange < 0 && opened.has(deposit) && flow.returnedFrom(account, -nativeBalanceChange)) {
         known.deposits.add(deposit);
       }
     }
@@ -73,6 +75,25 @@ export function knownFrom(transactions: HeliusTransaction[], wallet: string): Kn
     }
   }
   return known;
+}
+
+/** Who paid whom in SOL, as far as this wallet is concerned. */
+function solFlow(tx: HeliusTransaction, wallet: string) {
+  const transfers = tx.nativeTransfers ?? [];
+  const total = (from: string, to: string) =>
+    transfers.reduce((sum, t) => (t.fromUserAccount === from && t.toUserAccount === to ? sum + t.amount : sum), 0);
+  const change = tx.accountData.find((a) => a.account === wallet)?.nativeBalanceChange ?? 0;
+  const listed = transfers.reduce(
+    (sum, t) => sum + (t.toUserAccount === wallet ? t.amount : 0) - (t.fromUserAccount === wallet ? t.amount : 0),
+    0
+  );
+  // Closing an account often pays out without being listed as a transfer.
+  const unlisted = change + (tx.feePayer === wallet ? tx.fee : 0) - listed;
+  return {
+    paidTo: (account: string) => total(wallet, account),
+    returnedFrom: (account: string, size: number) =>
+      total(account, wallet) >= size || (total(account, wallet) === 0 && unlisted >= size),
+  };
 }
 
 export function oldestFirst(transactions: HeliusTransaction[]): HeliusTransaction[] {
@@ -112,7 +133,7 @@ export function walletChange(tx: HeliusTransaction, wallet: string, known: Known
 
   const movements: Movement[] = [];
 
-  const rent = rentChange(accounts, wallet, known, wrappedSol, sol, paidFee);
+  const rent = rentChange(tx, wallet, known, wrappedSol, sol);
   if (rent !== ZERO) {
     sol -= rent;
     movements.push({ kind: "RENT", mint: "", raw: rent, decimals: 9 });
@@ -134,17 +155,18 @@ export function walletChange(tx: HeliusTransaction, wallet: string, known: Known
  * Below zero was paid by the wallet, above zero came back to it.
  */
 function rentChange(
-  accounts: AccountData[],
+  tx: HeliusTransaction,
   wallet: string,
   known: Known,
   wrappedSol: bigint,
-  sol: bigint,
-  paidFee: boolean
+  sol: bigint
 ): bigint {
+  const flow = solFlow(tx, wallet);
+  const paidFee = tx.feePayer === wallet;
   let ownDeposits = -wrappedSol; // a wrapped SOL account also holds the SOL itself
   let paid = ZERO;
   let returned = ZERO;
-  for (const { account, nativeBalanceChange } of accounts) {
+  for (const { account, nativeBalanceChange } of tx.accountData ?? []) {
     if (account === wallet || nativeBalanceChange === 0) continue;
     const size = Math.abs(nativeBalanceChange);
     if (known.accounts.has(account)) {
@@ -156,8 +178,8 @@ function rentChange(
     // only a deposit this wallet is known to have made counts.
     const matched = known.deposits.has(`${account}:${size}`);
     if (!matched && !(paidFee && ACCOUNT_RENT.has(size))) continue;
-    if (nativeBalanceChange < 0) returned += BigInt(size);
-    else if (paidFee) paid += BigInt(size);
+    if (nativeBalanceChange > 0 && flow.paidTo(account) === size) paid += BigInt(size);
+    if (nativeBalanceChange < 0 && flow.returnedFrom(account, size)) returned += BigInt(size);
   }
 
   if (sol === ZERO) return ZERO;
