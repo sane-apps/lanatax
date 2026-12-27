@@ -17,12 +17,13 @@ const event = (timestamp: number): TaxEvent => ({
   asset: "SOL",
   assetAddress: "",
   amount: "1",
-  costBasisUsd: null,
+  purchaseCostUsd: null,
   proceedsUsd: null,
   valueUsd: null,
   txSignature: "FAKE",
   description: "made up",
   flag: "",
+  unpriced: false,
 });
 
 test("the first and last second of 2025 are dated 2025 in the CSV", () => {

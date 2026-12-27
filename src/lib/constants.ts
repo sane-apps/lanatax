@@ -6,11 +6,11 @@ export const STORAGE_KEYS = {
   WALLET: "lanatax_wallet",
   API_KEY: "lanatax_api_key",
   TAX_YEAR: "lanatax_tax_year",
-  HISTORY: "lanatax_history",
+  HISTORY: "lanatax_history_2",
 } as const;
 
 // Saved by earlier versions without everything the figures need now.
-export const OLD_STORAGE_KEYS = ["lanatax_transactions"];
+export const OLD_STORAGE_KEYS = ["lanatax_transactions", "lanatax_history"];
 
 export const SOLSCAN_BASE = "https://solscan.io";
 

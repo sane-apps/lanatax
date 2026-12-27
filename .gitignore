@@ -43,3 +43,7 @@ next-env.d.ts
 
 # local renders and audits
 outputs/
+
+# daily price job
+/prices.log
+/.published-commit

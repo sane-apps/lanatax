@@ -1,6 +1,7 @@
 import Papa from "papaparse";
 import type { TaxEvent } from "./types";
 import { cleanText } from "./utils";
+import { sumTrades } from "./totals";
 
 /** Cents, with more digits under a dollar so that many small fees still add up. */
 function usd(value: number | null): string {
@@ -9,13 +10,24 @@ function usd(value: number | null): string {
   return value.toFixed(6).replace(/0{1,4}$/, "");
 }
 
-function header(note?: string): string {
+function header(events: TaxEvent[], note?: string): string {
+  const { unpriced, noValue } = sumTrades(events);
   return [
     "# LanaTax Export - FOR INFORMATIONAL PURPOSES ONLY",
     "# This is NOT tax advice. Consult a qualified tax professional.",
     "# Generated: " + new Date().toISOString(),
     "# All dates and times are UTC.",
     "# Network fees are separate FEE rows, listed only when this wallet paid them.",
+    "# USD amounts are estimates. SOL is priced at its daily close: the last trades before midnight UTC on the day of the row.",
+    "# Dollar stablecoins count as $1. A token traded for SOL or a stablecoin takes its value from that. N/A means no price.",
+    "# Purchase Cost is what was paid for the units bought in that row. It is NOT the cost basis of a sale.",
+    "# LanaTax does not match sales to earlier purchases. Each sale still needs the cost of the units sold - including units bought in an earlier year or received by transfer - from your own records or tax software.",
+    ...(unpriced > 0
+      ? [`# INCOMPLETE TOTALS: ${unpriced} buy or sell ${unpriced === 1 ? "row has" : "rows have"} no price (N/A). Adding up Purchase Cost or Proceeds leaves them out.`]
+      : []),
+    ...(noValue > 0
+      ? [`# ${noValue} other ${noValue === 1 ? "row has" : "rows have"} no Value because LanaTax has no price for the token or the day.`]
+      : []),
     ...(note ? [`# ${note}`] : []),
     "",
     "",
@@ -30,7 +42,7 @@ export function generateCsv(events: TaxEvent[], note?: string): string {
     Asset: e.asset,
     "Asset Address": e.assetAddress,
     Amount: e.amount,
-    "Cost Basis (USD)": usd(e.costBasisUsd),
+    "Purchase Cost (USD)": usd(e.purchaseCostUsd),
     "Proceeds (USD)": usd(e.proceedsUsd),
     "Value (USD)": usd(e.valueUsd),
     "Transaction ID": e.txSignature,
@@ -41,7 +53,7 @@ export function generateCsv(events: TaxEvent[], note?: string): string {
   // Token names come from strangers, so never let one run as a formula. The
   // built-in pattern misses text with a line break in it, this one does not.
   const csv = Papa.unparse(rows, { escapeFormulae: /^\s*[=+\-@\t\r\n＝＋－＠]/ });
-  return header(note) + csv;
+  return header(events, note) + csv;
 }
 
 export function downloadCsv(events: TaxEvent[], note?: string): void {

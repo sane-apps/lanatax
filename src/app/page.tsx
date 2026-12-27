@@ -8,6 +8,7 @@ import { WalletProvider } from "@/components/wallet-provider";
 import { HeroInput } from "@/components/hero-input";
 import { FetchProgress } from "@/components/fetch-progress";
 import { StatsCards } from "@/components/stats-cards";
+import { UsdTotals } from "@/components/usd-totals";
 import { TxTabs } from "@/components/tx-tabs";
 import { Disclaimer } from "@/components/disclaimer";
 import { Footer } from "@/components/footer";
@@ -21,7 +22,7 @@ import { useTransactions } from "@/hooks/use-transactions";
 import { useLocalStorageString } from "@/hooks/use-local-storage";
 import { loadTokenNames } from "@/lib/tokens";
 import { mapTransactionsToTaxEvents } from "@/lib/tax-mapper";
-import { fetchSOLPriceHistory, type PriceMap, type PriceResult } from "@/lib/prices";
+import { loadSOLPrices, type PriceMap } from "@/lib/prices";
 import { OLD_STORAGE_KEYS, STORAGE_KEYS } from "@/lib/constants";
 import { isValidHeliusKey } from "@/lib/utils";
 import type { TokenInfo, WalletHistory } from "@/lib/types";
@@ -61,6 +62,7 @@ function HomeContent() {
   }, [taxYear]);
   const [tokenMap, setTokenMap] = useState<Map<string, TokenInfo>>(new Map());
   const [solPrices, setSolPrices] = useState<PriceMap>(new Map());
+  const [pricesMissing, setPricesMissing] = useState(false);
 
   const {
     status,
@@ -102,29 +104,14 @@ function HomeContent() {
     });
   }, [events, apiKey]);
 
-  // Fetch SOL price history for the selected tax year
+  const hasTransactions = transactions.length > 0;
   useEffect(() => {
-    // Nothing to price. Prices are keyed by date, so any already loaded stay correct.
-    if (filteredTransactions.length === 0) return;
-
-    const yearStart = Date.UTC(taxYear, 0, 1) / 1000;
-    const yearEnd = Date.UTC(taxYear + 1, 0, 1) / 1000;
-    const from = yearStart - 86400;
-    const to = yearEnd + 86400;
-
-    fetchSOLPriceHistory(from, to).then((result: PriceResult) => {
-      if (result.prices.size > 0) {
-        setSolPrices(result.prices);
-        toast.success(`Loaded SOL prices for ${taxYear} (${result.prices.size} days)`);
-      }
-      if (result.clamped) {
-        toast.warning(
-          "Some transactions are older than 365 days — USD values may be missing for those dates.",
-          { duration: 8000 }
-        );
-      }
+    if (!hasTransactions) return;
+    loadSOLPrices().then((prices) => {
+      setPricesMissing(prices == null);
+      if (prices) setSolPrices(prices);
     });
-  }, [filteredTransactions.length, taxYear]);
+  }, [hasTransactions]);
 
   // Restore cached transactions on mount
   useEffect(() => {
@@ -220,6 +207,7 @@ function HomeContent() {
             {filteredTransactions.length > 0 ? (
               <>
                 <StatsCards transactions={filteredTransactions} events={events} />
+                <UsdTotals events={events} pricesMissing={pricesMissing} />
                 <TxTabs
                   transactions={filteredTransactions}
                   events={events}

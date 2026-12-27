@@ -84,19 +84,19 @@ export function estimateMissingDates(transactions: HeliusTransaction[]): HeliusT
 /** Keep only what concerns this wallet, so that more history fits in the browser's storage. */
 export function slim(tx: HeliusTransaction, wallet: string): HeliusTransaction {
   const { nft, compressed } = tx.events ?? {};
+  // Records from before late 2021 often leave the owner of a token account out.
+  const keep = (owner: string) => !owner || owner === wallet || tx.type === "NFT_SALE";
   // Accounts of others matter only as deposits this wallet paid or got back,
   // or in a sale, where the NFT can leave an account the marketplace controls.
   const accountData = (tx.accountData ?? []).filter(
     (a) =>
       a.account === wallet ||
-      a.tokenBalanceChanges?.some((c) => c.userAccount === wallet) ||
+      a.tokenBalanceChanges?.some((c) => keep(c.userAccount)) ||
       tx.type === "NFT_SALE" ||
       a.nativeBalanceChange !== 0
   ).map((a) => ({
     ...a,
-    tokenBalanceChanges: (a.tokenBalanceChanges ?? []).filter(
-      (c) => c.userAccount === wallet || tx.type === "NFT_SALE"
-    ),
+    tokenBalanceChanges: (a.tokenBalanceChanges ?? []).filter((c) => keep(c.userAccount)),
   }));
   const mints = new Set(accountData.flatMap((a) => a.tokenBalanceChanges.map((c) => c.mint)));
   return {
@@ -115,6 +115,8 @@ export function slim(tx: HeliusTransaction, wallet: string): HeliusTransaction {
     tokenTransfers: (tx.tokenTransfers ?? []).filter((t) => mints.has(t.mint)).map((t) => ({
       fromUserAccount: t.fromUserAccount,
       toUserAccount: t.toUserAccount,
+      ...(t.fromUserAccount === wallet && { fromTokenAccount: t.fromTokenAccount }),
+      ...(t.toUserAccount === wallet && { toTokenAccount: t.toTokenAccount }),
       mint: t.mint,
       tokenStandard: t.tokenStandard,
     })),

@@ -89,15 +89,15 @@ export function TaxExportTab({
                   <th className="pb-[8px] pr-[21px]">Type</th>
                   <th className="pb-[8px] pr-[21px]">Asset</th>
                   <th className="pb-[8px] pr-[21px] text-right">Amount</th>
-                  <th className="hidden pb-[8px] pr-[21px] text-right sm:table-cell" title="The original USD value when you acquired the asset">
-                    Cost Basis
+                  <th className="hidden pb-[8px] pr-[21px] text-right sm:table-cell" title="What you paid for the units bought in this row. Not matched to later sales.">
+                    Purchase Cost
                     <span className="ml-1 cursor-help text-[#06B6D4]">&#9432;</span>
                   </th>
-                  <th className="hidden pb-[8px] pr-[21px] text-right sm:table-cell" title="The USD value when you sold or disposed of the asset">
+                  <th className="hidden pb-[8px] pr-[21px] text-right sm:table-cell" title="What you received for the units sold in this row">
                     Proceeds
                     <span className="ml-1 cursor-help text-[#06B6D4]">&#9432;</span>
                   </th>
-                  <th className="hidden pb-[8px] text-right sm:table-cell" title="Estimated market value on that day">
+                  <th className="hidden pb-[8px] text-right sm:table-cell" title="Estimated market value at the end of that day (UTC)">
                     Value
                     <span className="ml-1 cursor-help text-[#06B6D4]">&#9432;</span>
                   </th>
@@ -123,13 +123,13 @@ export function TaxExportTab({
                       {formatAmount(e.amount)}
                     </td>
                     <td className="hidden py-[8px] pr-[21px] text-right font-mono text-white/90 sm:table-cell">
-                      {e.costBasisUsd != null ? `$${e.costBasisUsd.toFixed(2)}` : "—"}
+                      {e.purchaseCostUsd != null ? `$${e.purchaseCostUsd.toFixed(2)}` : e.unpriced && e.direction === "In" ? "N/A" : "—"}
                     </td>
                     <td className="hidden py-[8px] pr-[21px] text-right font-mono text-white/90 sm:table-cell">
-                      {e.proceedsUsd != null ? `$${e.proceedsUsd.toFixed(2)}` : "—"}
+                      {e.proceedsUsd != null ? `$${e.proceedsUsd.toFixed(2)}` : e.unpriced && e.direction === "Out" ? "N/A" : "—"}
                     </td>
                     <td className="hidden py-[8px] text-right font-mono text-white/90 sm:table-cell">
-                      {e.valueUsd != null ? `$${e.valueUsd.toFixed(2)}` : "—"}
+                      {e.valueUsd != null ? `$${e.valueUsd.toFixed(2)}` : "N/A"}
                     </td>
                   </tr>
                 ))}

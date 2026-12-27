@@ -75,10 +75,11 @@ function mapTransaction(
       asset: m.kind === "SOL" ? "SOL" : assetName(m.mint, tokenMap, m.name),
       assetAddress: m.mint,
       amount: decimalString(m.raw, m.decimals),
-      costBasisUsd: (trade || type === "NFT_PURCHASE") && incoming ? traded : null,
+      purchaseCostUsd: (trade || type === "NFT_PURCHASE") && incoming ? traded : null,
       proceedsUsd: (trade && !incoming) || (!trade && isSaleProceeds(type)) ? traded : null,
       valueUsd: value ?? traded,
       flag: flagFor(m, change.paidFee, value, tokenMap, used),
+      unpriced: (trade || type === "NFT_PURCHASE" || isSaleProceeds(type)) && traded == null,
     };
   });
 
@@ -89,10 +90,11 @@ function mapTransaction(
     asset: "SOL",
     assetAddress: "",
     amount: decimalString(raw, 9),
-    costBasisUsd: null,
+    purchaseCostUsd: null,
     proceedsUsd: null,
     valueUsd: solPrice != null ? toNumber(raw, 9) * solPrice : null,
     flag: "",
+    unpriced: false,
     description: dateNote + description,
   });
 
@@ -118,10 +120,11 @@ function mapTransaction(
       asset: "",
       assetAddress: "",
       amount: "0",
-      costBasisUsd: null,
+      purchaseCostUsd: null,
       proceedsUsd: null,
       valueUsd: null,
       flag: change.paidFee ? "" : "No effect on this wallet",
+      unpriced: false,
     });
   }
 

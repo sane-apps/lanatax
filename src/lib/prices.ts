@@ -1,87 +1,44 @@
 import { STABLECOINS } from "./constants";
 
-const COINGECKO_BASE = "https://api.coingecko.com/api/v3";
-
 const STABLECOIN_MINTS = new Set(STABLECOINS.map((coin) => coin.address));
 
-// Map of date string "YYYY-MM-DD" -> SOL price in USD
+// Map of UTC date "YYYY-MM-DD" -> SOL price in USD at the end of that day
 export type PriceMap = Map<string, number>;
 
-/**
- * Fetch SOL/USD daily price history from CoinGecko.
- * Free tier: 365-day max range. Transactions older than that will have null USD values.
- */
-export interface PriceResult {
-  prices: PriceMap;
-  clamped: boolean; // true if range was clamped due to 365-day limit
+/** `public/sol-prices.json`: one price per day from `start`, null where there is none. */
+export interface PriceFile {
+  start: string;
+  prices: (number | null)[];
 }
 
-export async function fetchSOLPriceHistory(
-  fromTimestamp: number,
-  toTimestamp: number
-): Promise<PriceResult> {
-  const priceMap: PriceMap = new Map();
+export function readPriceFile(file: PriceFile): PriceMap {
+  const first = Date.parse(file.start);
+  const map: PriceMap = new Map();
+  file.prices.forEach((price, i) => {
+    if (typeof price === "number" && price > 0) map.set(dateKey(first + i * 86_400_000), price);
+  });
+  return map;
+}
 
-  // Clamp "from" to 365 days ago (CoinGecko free tier limit)
-  const now = Math.floor(Date.now() / 1000);
-  const maxFrom = now - 365 * 86400;
-  const clamped = fromTimestamp < maxFrom;
-  const clampedFrom = Math.max(fromTimestamp, maxFrom);
-
-  // No data to fetch if entire range is too old
-  if (clampedFrom >= toTimestamp) {
-    console.warn("Transaction range exceeds 365-day price history limit");
-    return { prices: priceMap, clamped };
-  }
-
+/** Daily SOL prices from this site. Null when they could not be loaded. */
+export async function loadSOLPrices(): Promise<PriceMap | null> {
   try {
-    const url = `${COINGECKO_BASE}/coins/solana/market_chart/range?vs_currency=usd&from=${clampedFrom}&to=${toTimestamp}`;
-    const res = await fetch(url, { referrerPolicy: "no-referrer" });
-
-    if (!res.ok) {
-      console.warn(`CoinGecko API returned ${res.status}`);
-      return { prices: priceMap, clamped };
-    }
-
-    const data = await res.json();
-    const prices: [number, number][] = data.prices ?? [];
-
-    for (const [ms, price] of prices) {
-      const d = new Date(ms);
-      const key = dateKey(d);
-      if (!priceMap.has(key)) {
-        priceMap.set(key, price);
-      }
-    }
-  } catch (err) {
-    console.warn("Failed to fetch SOL price history:", err);
+    const res = await fetch("/sol-prices.json");
+    if (!res.ok) return null;
+    const map = readPriceFile(await res.json());
+    return map.size > 0 ? map : null;
+  } catch {
+    return null;
   }
-
-  return { prices: priceMap, clamped };
 }
 
-export function getSOLPrice(priceMap: PriceMap, timestamp: number): number | null {
-  const d = new Date(timestamp * 1000);
-  const key = dateKey(d);
+/** The close of that very day. A neighbouring day's price is never used instead. */
+export function getSOLPrice(prices: PriceMap, timestamp: number): number | null {
+  return prices.get(dateKey(timestamp * 1000)) ?? null;
+}
 
-  // Exact date match
-  const exact = priceMap.get(key);
-  if (exact != null) return exact;
-
-  // Try adjacent days (API might skip some) — use UTC to avoid timezone drift
-  for (let offset = 1; offset <= 3; offset++) {
-    const before = new Date(d);
-    before.setUTCDate(before.getUTCDate() - offset);
-    const priceBefore = priceMap.get(dateKey(before));
-    if (priceBefore != null) return priceBefore;
-
-    const after = new Date(d);
-    after.setUTCDate(after.getUTCDate() + offset);
-    const priceAfter = priceMap.get(dateKey(after));
-    if (priceAfter != null) return priceAfter;
-  }
-
-  return null;
+function dateKey(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
 }
 
 export function isStablecoin(mint: string): boolean {
@@ -93,8 +50,4 @@ export function isSOLMint(mint: string): boolean {
     mint === "So11111111111111111111111111111111111111112" ||
     mint === "So11111111111111111111111111111111111111111"
   );
-}
-
-function dateKey(d: Date): string {
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
 }

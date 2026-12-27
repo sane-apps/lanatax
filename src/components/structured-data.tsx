@@ -22,7 +22,7 @@ const WEB_APP_SCHEMA = JSON.stringify({
     "Solana transaction history viewer",
     "Tax-ready CSV export (Koinly/CoinLedger)",
     "Transaction type categorization",
-    "Historical USD cost basis estimates",
+    "Historical USD value estimates",
     "Runs in your browser, no LanaTax server",
     "Unlimited transactions",
   ],

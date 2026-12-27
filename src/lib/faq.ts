@@ -22,7 +22,11 @@ export const FAQ_ITEMS = [
   },
   {
     q: "How accurate are the USD values?",
-    a: "USD values are estimated using daily SOL closing prices from CoinGecko. For SOL-denominated transactions, this is quite accurate. For token swaps, LanaTax shows the SOL fee value but cannot determine exact token-to-USD prices (the CSV marks these as N/A). CoinGecko's free tier only provides 365 days of history, so older transactions may not have USD values.",
+    a: "They are estimates. SOL is priced at its daily close: the last trades before midnight UTC on the day of the transaction, worked out by us from real trades recorded on the Solana blockchain. Dollar stablecoins count as $1. LanaTax can't price a swap between two tokens when neither is SOL or a dollar stablecoin. It also has no SOL price before April 20, 2021, for a few single days, or for today until the day has ended. Those rows say N/A, and the totals are marked incomplete.",
+  },
+  {
+    q: "Does LanaTax work out my gains or cost basis?",
+    a: "No. The CSV shows what each purchase cost and what each sale brought in. Purchase Cost is what was paid for the units bought in that row. It is not the cost basis of a sale: LanaTax does not match sales to earlier purchases, so for each sale you need the cost of the units sold from your own records or tax software. That includes units bought in an earlier year or received by transfer.",
   },
   {
     q: "What tax year formats are supported?",

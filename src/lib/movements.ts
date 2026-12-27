@@ -1,3 +1,4 @@
+import { PublicKey } from "@solana/web3.js";
 import { isSOLMint } from "./prices";
 import type { HeliusTransaction } from "./types";
 
@@ -47,17 +48,41 @@ export interface Known {
 // Listing or opening an account locks up less than this.
 const LARGEST_DEPOSIT = 20_000_000;
 
+const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+const ATA_PROGRAM = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+
+/** The address of the wallet's standard account for a token, worked out from the two. */
+function standardAccountOf(wallet: string): (mint: string) => string | null {
+  const found = new Map<string, string | null>();
+  return (mint) => {
+    if (!found.has(mint)) {
+      let address: string | null = null;
+      try {
+        const seeds = [wallet, TOKEN_PROGRAM, mint].map((part) => new PublicKey(part).toBuffer());
+        address = PublicKey.findProgramAddressSync(seeds, ATA_PROGRAM)[0].toBase58();
+      } catch {
+        // Not a real address
+      }
+      found.set(mint, address);
+    }
+    return found.get(mint) ?? null;
+  };
+}
+
 export function knownFrom(transactions: HeliusTransaction[], wallet: string): Known {
   const known: Known = { accounts: new Set(), deposits: new Set(), burns: new Set() };
   const opened = new Set<string>();
   const held = new Set<string>();
+  const standardAccount = standardAccountOf(wallet);
 
   for (const tx of oldestFirst(transactions)) {
     const flow = solFlow(tx, wallet);
     const payment = /STAKE/.test(tx.type + tx.source) || (tx.type === "TRANSFER" && tx.source === "SYSTEM_PROGRAM");
     for (const { account, nativeBalanceChange, tokenBalanceChanges } of tx.accountData ?? []) {
       for (const change of tokenBalanceChanges ?? []) {
-        if (change.userAccount === wallet) known.accounts.add(change.tokenAccount);
+        if (change.userAccount === wallet || (!change.userAccount && standardAccount(change.mint) === change.tokenAccount)) {
+          known.accounts.add(change.tokenAccount);
+        }
       }
       if (account === wallet) continue;
       const deposit = `${account}:${Math.abs(nativeBalanceChange)}`;
@@ -66,6 +91,10 @@ export function knownFrom(transactions: HeliusTransaction[], wallet: string): Kn
       } else if (nativeBalanceChange < 0 && opened.has(deposit) && flow.returnedFrom(account, -nativeBalanceChange)) {
         known.deposits.add(deposit);
       }
+    }
+    for (const transfer of tx.tokenTransfers ?? []) {
+      if (transfer.fromUserAccount === wallet && transfer.fromTokenAccount) known.accounts.add(transfer.fromTokenAccount);
+      if (transfer.toUserAccount === wallet && transfer.toTokenAccount) known.accounts.add(transfer.toTokenAccount);
     }
     for (const event of tx.events?.compressed ?? []) {
       if (event.newLeafOwner === wallet) held.add(event.assetId);
@@ -118,6 +147,8 @@ export function walletChange(tx: HeliusTransaction, wallet: string, known: Known
       const raw = BigInt(change.rawTokenAmount.tokenAmount);
       const mine =
         change.userAccount === wallet ||
+        // Records from before late 2021 often leave the owner out.
+        (!change.userAccount && known.accounts.has(change.tokenAccount)) ||
         (soldHere && raw < ZERO && known.accounts.has(change.tokenAccount));
       if (!mine) continue;
       if (isSOLMint(change.mint)) {

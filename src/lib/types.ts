@@ -44,6 +44,8 @@ export interface NativeTransfer {
 export interface TokenTransfer {
   fromUserAccount: string | null;
   toUserAccount: string | null;
+  fromTokenAccount?: string;
+  toTokenAccount?: string;
   mint: string;
   tokenStandard: string;
 }
@@ -115,13 +117,16 @@ export interface TaxEvent {
   /** Plain decimal digits, always positive. */
   amount: string;
   /** What was paid for an asset bought in a trade. */
-  costBasisUsd: number | null;
+  /** What was paid for the units bought in this row. Not matched to later sales. */
+  purchaseCostUsd: number | null;
   /** What was received for an asset sold in a trade. */
   proceedsUsd: number | null;
   /** Estimated market value that day, for any row that can be priced. */
   valueUsd: number | null;
   /** Why the row may be ignored, or blank. */
   flag: string;
+  /** A buy or sell whose dollar amount is unknown, so totals leave it out. */
+  unpriced: boolean;
   txSignature: string;
   description: string;
 }

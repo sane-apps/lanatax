@@ -1,12 +1,15 @@
 // Every wallet, token and transaction here is made up.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { PublicKey } from "@solana/web3.js";
 import Papa from "papaparse";
 import { generateCsv } from "../src/lib/csv";
-import { estimateMissingDates, fetchAllTransactions, fetchFailedTransactions } from "../src/lib/helius";
+import { estimateMissingDates, fetchAllTransactions, fetchFailedTransactions, slim } from "../src/lib/helius";
 import { decimalString } from "../src/lib/movements";
+import { getSOLPrice, readPriceFile } from "../src/lib/prices";
 import { mapTransactionsToTaxEvents } from "../src/lib/tax-mapper";
 import { assetName } from "../src/lib/tokens";
+import { sumTrades } from "../src/lib/totals";
 import type { AccountData, HeliusTransaction, TaxEvent } from "../src/lib/types";
 import { formatAmount } from "../src/lib/utils";
 
@@ -109,12 +112,12 @@ test("a trade is priced by its dollar side and the account deposit is kept out",
     tx([sol(ME, -(2_000_000_000 + RENT + 5000)), token(ME, COIN, "500000000", 6, RENT)], { type: "SWAP" })
   );
   assert.deepEqual(brief(buy).slice(0, 2), ["SELL Out 2 SOL", `BUY In 500 ${buy[1].asset}`]);
-  assert.deepEqual([buy[0].proceedsUsd, buy[0].costBasisUsd], [200, null]);
-  assert.deepEqual([buy[1].proceedsUsd, buy[1].costBasisUsd], [null, 200]);
+  assert.deepEqual([buy[0].proceedsUsd, buy[0].purchaseCostUsd], [200, null]);
+  assert.deepEqual([buy[1].proceedsUsd, buy[1].purchaseCostUsd], [null, 200]);
 
   // SOL is 100 that day, but these 2 SOL really sold for 195 dollars.
   const sell = rowsFor(tx([sol(ME, -2_000_005_000), token(ME, USDC, "195000000")], { type: "SWAP" }));
-  assert.deepEqual([sell[0].proceedsUsd, sell[1].costBasisUsd], [195, 195]);
+  assert.deepEqual([sell[0].proceedsUsd, sell[1].purchaseCostUsd], [195, 195]);
 });
 
 test("the value of a trade is not counted once for every asset received", () => {
@@ -123,13 +126,13 @@ test("the value of a trade is not counted once for every asset received", () => 
       type: "SWAP",
     })
   );
-  assert.deepEqual(rows.filter((r) => r.type === "BUY").map((r) => r.costBasisUsd), [null, null]);
+  assert.deepEqual(rows.filter((r) => r.type === "BUY").map((r) => r.purchaseCostUsd), [null, null]);
   assert.equal(rows.find((r) => r.type === "SELL")?.proceedsUsd, 100);
 });
 
 test("transfers get a value but no cost basis or proceeds", () => {
   const [row] = rowsFor(tx([sol(ME, 1_000_000_000)], { feePayer: OTHER }));
-  assert.deepEqual([row.costBasisUsd, row.proceedsUsd, row.valueUsd], [null, null, 100]);
+  assert.deepEqual([row.purchaseCostUsd, row.proceedsUsd, row.valueUsd], [null, null, 100]);
 });
 
 test("an NFT sold from an account the marketplace controls still leaves the wallet", () => {
@@ -140,7 +143,7 @@ test("an NFT sold from an account the marketplace controls still leaves the wall
   const sold = tx([sol(ME, 3_000_000_000), leaving], { type: "NFT_SALE", feePayer: OTHER, events: { nft } });
   const rows = rowsFor(bought, sold);
   assert.deepEqual(rows.map((r) => r.type), ["SELL", "NFT_PURCHASE", "FEE", "BUY", "NFT_SALE"]);
-  assert.equal(rows[1].costBasisUsd, 100);
+  assert.equal(rows[1].purchaseCostUsd, 100);
   assert.equal(rows[4].proceedsUsd, 300);
 });
 
@@ -177,7 +180,7 @@ test("SOL given back for burning an NFT is a refund, not a sale", () => {
     tx([sol(ME, 10_000_000 - 5000), token(ME, NFT, "-1", 0)], { type: "UNKNOWN", tokenTransfers: burnTransfer })
   );
   assert.deepEqual(rows.map((r) => `${r.type} ${r.amount}`), ["BURN 1", "RENT_RETURNED 0.01", "FEE 0.000005"]);
-  assert.ok(rows.every((r) => r.proceedsUsd == null && r.costBasisUsd == null));
+  assert.ok(rows.every((r) => r.proceedsUsd == null && r.purchaseCostUsd == null));
 });
 
 test("a listing deposit that comes back is not part of the sale price", () => {
@@ -227,19 +230,19 @@ test("tokens sold out of a marketplace listing show their proceeds", () => {
 test("an NFT won with an earlier bid is a purchase at the sale price", () => {
   const nft = { seller: OTHER, buyer: ME, amount: 400_000_000, nfts: [] };
   const [row] = rowsFor(tx([token(ME, NFT, "1", 0)], { type: "NFT_SALE", feePayer: OTHER, events: { nft } }));
-  assert.deepEqual([row.type, row.costBasisUsd, row.flag], ["NFT_PURCHASE", 40, ""]);
+  assert.deepEqual([row.type, row.purchaseCostUsd, row.flag], ["NFT_PURCHASE", 40, ""]);
 });
 
 test("closing a marketplace listing by buying it is a trade", () => {
   const rows = rowsFor(tx([sol(ME, -100_005_000), token(ME, COIN, "11", 0)], { type: "CLOSE_ITEM" }));
   assert.deepEqual(rows.map((r) => r.type), ["SELL", "BUY", "FEE"]);
-  assert.equal(rows[1].costBasisUsd, 10);
+  assert.equal(rows[1].purchaseCostUsd, 10);
 });
 
 test("creating a token is not buying one", () => {
   const rows = rowsFor(tx([sol(ME, -27_005_000), token(ME, COIN, "1000000")], { type: "TOKEN_MINT" }));
   assert.deepEqual(rows.map((r) => r.type), ["TRANSFER_OUT", "MINT", "FEE"]);
-  assert.equal(rows[1].costBasisUsd, null);
+  assert.equal(rows[1].purchaseCostUsd, null);
 });
 
 test("many tiny fees keep enough digits to add up", () => {
@@ -363,4 +366,56 @@ test("the history is read to an empty page and includes failed transactions' fee
     globalThis.fetch = realFetch;
     globalThis.setTimeout = realTimeout;
   }
+});
+
+test("a 2021 record without account owners still finds this wallet's tokens", () => {
+  // Public, well-known addresses: the owner is worked out from the wallet and the token.
+  const wallet = "So11111111111111111111111111111111111111112";
+  const change = (tokenAccount: string, amount: string): AccountData => ({
+    account: tokenAccount,
+    nativeBalanceChange: 0,
+    tokenBalanceChanges: [
+      { userAccount: "", tokenAccount, mint: USDC, rawTokenAmount: { tokenAmount: amount, decimals: 6 } },
+    ],
+  });
+  const mine = PublicKey.findProgramAddressSync(
+    [wallet, "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", USDC].map((a) => new PublicKey(a).toBuffer()),
+    new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL")
+  )[0].toBase58();
+  const swap = slim(
+    tx([sol(wallet, -1_000_005_000), change(mine, "100000000"), change("someone-else", "-100000000")], {
+      type: "SWAP",
+      feePayer: wallet,
+    }),
+    wallet
+  );
+  const rows = mapTransactionsToTaxEvents([swap], wallet, new Map(), prices).filter((r) => r.type !== "FEE");
+  assert.deepEqual(rows.map((r) => [r.type, r.asset, r.direction, r.amount]), [
+    ["SELL", "SOL", "Out", "1"],
+    ["BUY", "USDC", "In", "100"],
+  ]);
+});
+
+test("a trade on a day without a price is N/A, counted, and marks the totals incomplete", () => {
+  const buy = () => tx([sol(ME, -1_000_005_000), token(ME, COIN, "5000000")], { type: "SWAP" });
+  const priced = buy();
+  const later = { ...buy(), timestamp: DAY + 86_400 };
+  const events = mapTransactionsToTaxEvents([priced, later], ME, new Map(), prices);
+  const totals = sumTrades(events);
+  assert.deepEqual([totals.paid, totals.received, totals.unpriced], [100, 100, 2]);
+  const csv = generateCsv(events);
+  assert.match(csv, /# INCOMPLETE TOTALS: 2 buy or sell rows have no price/);
+  assert.match(csv, /Purchase Cost \(USD\)/);
+  assert.doesNotMatch(csv, /Cost Basis \(USD\)/);
+  const complete = generateCsv(events.filter((e) => e.date.getTime() < (DAY + 86_400) * 1000));
+  assert.doesNotMatch(complete, /INCOMPLETE/);
+});
+
+test("the price file gives each day its own close and never a neighbour's", () => {
+  const map = readPriceFile({ start: "2024-02-28", prices: [10, null, 12] });
+  const at = (iso: string) => getSOLPrice(map, Date.parse(iso) / 1000);
+  assert.equal(at("2024-02-28T23:59:59Z"), 10);
+  assert.equal(at("2024-02-29T00:00:00Z"), null);
+  assert.equal(at("2024-03-01T12:00:00Z"), 12);
+  assert.equal(at("2024-03-02T00:00:00Z"), null);
 });
