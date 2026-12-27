@@ -27,13 +27,13 @@ export function StatsCards({ transactions, events }: StatsCardsProps) {
       color: "#06B6D4",
     },
     {
-      label: "Unique Tokens",
+      label: "Different Tokens",
       value: stats.uniqueTokens.toLocaleString(),
       icon: Layers,
       color: "#9945FF",
     },
     {
-      label: "Tx Types",
+      label: "Transaction Types",
       value: stats.types.toLocaleString(),
       icon: ArrowDownUp,
       color: "#FFD700",

@@ -2,14 +2,12 @@
 
 import { Loader2 } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
+import type { FetchProgress as Status } from "@/lib/helius";
+import { formatDateShort } from "@/lib/utils";
 
-interface FetchProgressProps {
-  loaded: number;
-  currentPage: number;
-  failed?: { done: number; total: number };
-}
 
-export function FetchProgress({ loaded, currentPage, failed }: FetchProgressProps) {
+
+export function FetchProgress({ loaded, reached, failed }: Status) {
   return (
     <div className="glass-card mx-auto w-full max-w-2xl animate-fade-in rounded-xl p-[21px]">
       <div className="flex items-center gap-[13px]">
@@ -22,10 +20,14 @@ export function FetchProgress({ loaded, currentPage, failed }: FetchProgressProp
             <span className="text-white/90">
               {failed
                 ? `${failed.done.toLocaleString()} of ${failed.total.toLocaleString()}`
-                : `${loaded.toLocaleString()} loaded · page ${currentPage}`}
+                : `${loaded.toLocaleString()} loaded${reached ? `, back to ${formatDateShort(reached)}` : ""}`}
             </span>
           </div>
           <Progress value={undefined} className="h-1.5 bg-white/5" />
+          <p className="mt-[8px] text-sm text-white/80">
+            Helius&apos;s free plan allows about two pages of 100 a second, so a very busy wallet can
+            take a while. If you cancel, what has loaded is kept.
+          </p>
         </div>
       </div>
     </div>

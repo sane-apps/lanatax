@@ -2,6 +2,7 @@ import Papa from "papaparse";
 import type { TaxEvent } from "./types";
 import { cleanText } from "./utils";
 import { sumTrades } from "./totals";
+import { choiceLabel, type YearChoice } from "./years";
 
 /** Cents, with more digits under a dollar so that many small fees still add up. */
 function usd(value: number | null): string {
@@ -10,7 +11,7 @@ function usd(value: number | null): string {
   return value.toFixed(6).replace(/0{1,4}$/, "");
 }
 
-function header(events: TaxEvent[], note?: string): string {
+function header(events: TaxEvent[], notes: string[]): string {
   const { unpriced, noValue } = sumTrades(events);
   return [
     "# LanaTax Export - FOR INFORMATIONAL PURPOSES ONLY",
@@ -28,13 +29,13 @@ function header(events: TaxEvent[], note?: string): string {
     ...(noValue > 0
       ? [`# ${noValue} other ${noValue === 1 ? "row has" : "rows have"} no Value because LanaTax has no price for the token or the day.`]
       : []),
-    ...(note ? [`# ${note}`] : []),
+    ...notes.map((note) => `# ${note}`),
     "",
     "",
   ].join("\n");
 }
 
-export function generateCsv(events: TaxEvent[], note?: string): string {
+export function generateCsv(events: TaxEvent[], notes: string[] = []): string {
   const rows = events.map((e) => ({
     "Date (UTC)": e.date.toISOString().slice(0, 19).replace("T", " "),
     Type: e.type,
@@ -53,16 +54,31 @@ export function generateCsv(events: TaxEvent[], note?: string): string {
   // Token names come from strangers, so never let one run as a formula. The
   // built-in pattern misses text with a line break in it, this one does not.
   const csv = Papa.unparse(rows, { escapeFormulae: /^\s*[=+\-@\t\r\n＝＋－＠]/ });
-  return header(events, note) + csv;
+  return header(events, notes) + csv;
 }
 
-export function downloadCsv(events: TaxEvent[], note?: string): void {
-  const csv = generateCsv(events, note);
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+/** What a file covers. It goes into its name and its first lines. */
+export interface CsvFile {
+  choice: YearChoice;
+  notes: string[];
+  incomplete: boolean;
+  now: Date;
+}
+
+export function csvFileName({ choice, incomplete, now }: CsvFile): string {
+  const today = now.toISOString().slice(0, 10);
+  const running = choice === "all" || choice === now.getUTCFullYear();
+  const period = `${choice === "all" ? "all-years" : choice}${running ? `-to-${today}` : ""}`;
+  return `lanatax-${period}${incomplete ? "-INCOMPLETE" : ""}.csv`;
+}
+
+export function downloadCsv(events: TaxEvent[], file: CsvFile): void {
+  const period = `Period: ${choiceLabel(file.choice, file.now)} (UTC)`;
+  const blob = new Blob([generateCsv(events, [period, ...file.notes])], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `lanatax-export-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.download = csvFileName(file);
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

@@ -14,28 +14,41 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { TX_TYPE_COLORS } from "@/lib/constants";
+import { GROUP_KEYS, GROUPS, groupOf } from "@/lib/groups";
 import { monthlyCounts } from "@/lib/months";
-import type { HeliusTransaction } from "@/lib/types";
+import { readableType } from "@/lib/tax-mapper";
+import type { HeliusTransaction, TaxEvent } from "@/lib/types";
 
 interface OverviewTabProps {
   transactions: HeliusTransaction[];
+  events: TaxEvent[];
 }
 
-export function OverviewTab({ transactions }: OverviewTabProps) {
+export function OverviewTab({ transactions, events }: OverviewTabProps) {
   const typeData = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const tx of transactions) {
-      map[tx.type] = (map[tx.type] || 0) + 1;
+    const byTx = new Map<string, TaxEvent[]>();
+    for (const e of events) {
+      const list = byTx.get(e.txSignature);
+      if (list) list.push(e);
+      else byTx.set(e.txSignature, [e]);
     }
-    return Object.entries(map)
-      .map(([name, value]) => ({
-        name,
-        value,
-        color: TX_TYPE_COLORS[name] || TX_TYPE_COLORS.UNKNOWN,
-      }))
+    const groups = GROUP_KEYS.map((key) => ({
+      name: GROUPS[key].label as string,
+      color: GROUPS[key].color as string,
+      value: 0,
+      types: new Map<string, number>(),
+    }));
+    for (const tx of transactions) {
+      const group = groups[GROUP_KEYS.indexOf(groupOf(tx, byTx.get(tx.signature) ?? []))];
+      const type = readableType(tx.type);
+      group.value++;
+      group.types.set(type, (group.types.get(type) ?? 0) + 1);
+    }
+    return groups
+      .filter((g) => g.value > 0)
+      .map((g) => ({ ...g, types: [...g.types].sort((a, b) => b[1] - a[1]) }))
       .sort((a, b) => b.value - a.value);
-  }, [transactions]);
+  }, [transactions, events]);
 
   const volumeData = useMemo(() => monthlyCounts(transactions, new Date()), [transactions]);
 
@@ -74,22 +87,26 @@ export function OverviewTab({ transactions }: OverviewTabProps) {
                     color: "#ffffff",
                     fontSize: "13px",
                   }}
+                  itemStyle={{ color: "#ffffff" }}
                 />
               </PieChart>
             </ResponsiveContainer>
 
-            <div className="flex flex-wrap gap-x-[21px] gap-y-[8px]">
-              {typeData.slice(0, 8).map((d) => (
-                <div key={d.name} className="flex items-center gap-[8px] text-sm">
-                  <div
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: d.color }}
-                  />
-                  <span className="text-white/90">{d.name}</span>
-                  <span className="text-white">{d.value}</span>
-                </div>
+            <ul className="w-full min-w-0 flex-1 space-y-[8px] text-sm">
+              {typeData.map((d) => (
+                <li key={d.name}>
+                  <p className="flex items-center gap-[8px] font-medium text-white">
+                    <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: d.color }} />
+                    {d.name}
+                    <span className="ml-auto">{d.value.toLocaleString()}</span>
+                  </p>
+                  <p className="pl-[18px] text-white/80">
+                    {d.types.slice(0, 3).map(([type, count]) => `${type} ${count.toLocaleString()}`).join(", ")}
+                    {d.types.length > 3 && `, ${d.types.length - 3} more`}
+                  </p>
+                </li>
               ))}
-            </div>
+            </ul>
           </div>
         </CardContent>
       </Card>

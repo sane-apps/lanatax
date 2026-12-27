@@ -4,7 +4,7 @@ import { Coins, Heart } from "lucide-react";
 
 export function Header() {
   return (
-    <header className="glass fixed top-0 right-0 left-0 z-40">
+    <header className="fixed top-0 right-0 left-0 z-40 border-b border-white/10 bg-[#0a0a10]">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-[21px] sm:px-[34px]">
         <div className="flex items-center gap-[8px] sm:gap-[13px]">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#0E7490] via-[#0891B2] to-[#5CE8FF]">

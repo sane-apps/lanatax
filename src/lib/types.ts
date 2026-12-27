@@ -116,7 +116,6 @@ export interface TaxEvent {
   assetAddress: string;
   /** Plain decimal digits, always positive. */
   amount: string;
-  /** What was paid for an asset bought in a trade. */
   /** What was paid for the units bought in this row. Not matched to later sales. */
   purchaseCostUsd: number | null;
   /** What was received for an asset sold in a trade. */
@@ -141,23 +140,12 @@ export interface TokenInfo {
   priced?: boolean;
 }
 
-// Fetch state
-export type FetchStatus = "idle" | "loading" | "success" | "error" | "cancelled";
-
-/** What was loaded, kept with the wallet it belongs to. */
+/** What was loaded, newest first, kept with the wallet it belongs to. */
 export interface WalletHistory {
   wallet: string;
   transactions: HeliusTransaction[];
+  /** Read back to the wallet's very first transaction. */
+  complete: boolean;
   /** The fees of failed transactions could not be read. */
   missingFailedFees: boolean;
-}
-
-export interface FetchState extends WalletHistory {
-  status: FetchStatus;
-  error: string | null;
-  progress: {
-    loaded: number;
-    currentPage: number;
-    failed?: { done: number; total: number };
-  };
 }

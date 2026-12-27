@@ -1,74 +1,57 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
-function readJsonValue<T>(key: string, fallback: T): T {
-  if (typeof window === "undefined") return fallback;
+// Used when the browser refuses to save, so that the page still works.
+const unsaved = new Map<string, string>();
+const listeners = new Set<() => void>();
 
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function getSaved(key: string): string | null {
   try {
-    const item = localStorage.getItem(key);
-    return item !== null ? (JSON.parse(item) as T) : fallback;
+    return unsaved.get(key) ?? localStorage.getItem(key);
   } catch {
-    return fallback;
+    return unsaved.get(key) ?? null;
   }
 }
 
-function readStringValue(key: string, fallback: string): string {
-  if (typeof window === "undefined") return fallback;
-
+/** False when the browser could not save it. */
+export function save(key: string, value: string): boolean {
+  let saved = true;
   try {
-    const item = localStorage.getItem(key);
-    return item ?? fallback;
+    localStorage.setItem(key, value);
+    unsaved.delete(key);
   } catch {
-    return fallback;
+    unsaved.set(key, value);
+    saved = false;
   }
+  listeners.forEach((listener) => listener());
+  return saved;
 }
 
-export function useLocalStorage<T>(
-  key: string,
-  initialValue: T
-): [T, (value: T | ((prev: T) => T)) => void] {
-  const [storedValue, setStoredValue] = useState<T>(() =>
-    readJsonValue(key, initialValue)
-  );
-
-  const setValue = useCallback(
-    (value: T | ((prev: T) => T)) => {
-      setStoredValue((prev) => {
-        const next = value instanceof Function ? value(prev) : value;
-        try {
-          localStorage.setItem(key, JSON.stringify(next));
-        } catch {
-          console.warn("localStorage is full");
-        }
-        return next;
-      });
-    },
-    [key]
-  );
-
-  return [storedValue, setValue];
+export function removeSaved(key: string): void {
+  unsaved.delete(key);
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // nothing was saved
+  }
+  listeners.forEach((listener) => listener());
 }
 
-export function useLocalStorageString(
-  key: string,
-  initialValue = ""
-): [string, (value: string) => void] {
-  const [storedValue, setStoredValue] = useState(() =>
-    readStringValue(key, initialValue)
-  );
-
-  const setValue = useCallback(
-    (value: string) => {
-      setStoredValue(value);
-      try {
-        localStorage.setItem(key, value);
-      } catch {
-        console.warn("localStorage is full");
-      }
-    },
-    [key]
-  );
-
-  return [storedValue, setValue];
+/**
+ * A saved text. The page is built ahead of time without it, so the first paint
+ * uses "" and the saved text follows at once. Reading it any earlier leaves
+ * buttons looking switched off.
+ */
+export function useSavedString(key: string): [string, (value: string) => void] {
+  const value = useSyncExternalStore(subscribe, () => getSaved(key) ?? "", () => "");
+  const setValue = useCallback((next: string) => void save(key, next), [key]);
+  return [value, setValue];
 }

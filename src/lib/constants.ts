@@ -5,26 +5,14 @@ export const HELIUS_PAGE_LIMIT = 100;
 export const STORAGE_KEYS = {
   WALLET: "lanatax_wallet",
   API_KEY: "lanatax_api_key",
-  TAX_YEAR: "lanatax_tax_year",
-  HISTORY: "lanatax_history_2",
+  YEAR_CHOICE: "lanatax_year_choice",
+  HISTORY: "lanatax_history_3",
 } as const;
 
 // Saved by earlier versions without everything the figures need now.
-export const OLD_STORAGE_KEYS = ["lanatax_transactions", "lanatax_history"];
+export const OLD_STORAGE_KEYS = ["lanatax_transactions", "lanatax_history", "lanatax_history_2", "lanatax_tax_year"];
 
 export const SOLSCAN_BASE = "https://solscan.io";
-
-export const TX_TYPE_COLORS: Record<string, string> = {
-  SWAP: "#3B82F6",
-  TRANSFER: "#9945FF",
-  NFT_SALE: "#FFD700",
-  NFT_LISTING: "#FF9500",
-  NFT_MINT: "#60A5FA",
-  BURN: "#FF6B6B",
-  STAKE_SOL: "#3B82F6",
-  UNSTAKE_SOL: "#60A5FA",
-  UNKNOWN: "#e5e5e5",
-};
 
 export const TAX_TYPE_LABELS: Record<string, string> = {
   BUY: "Buy",

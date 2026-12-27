@@ -3,28 +3,28 @@
 import { useState, useEffect } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
-import { Search, Key, X, Calendar, ChevronDown, ChevronUp, ExternalLink, Wallet, Shield, Eye, Heart, CheckCircle2, RefreshCw } from "lucide-react";
+import { Search, Key, X, ChevronDown, ChevronUp, ExternalLink, Wallet, Shield, Eye, Heart, CheckCircle2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { isValidBase58, isValidHeliusKey } from "@/lib/utils";
-import type { FetchStatus } from "@/lib/types";
+import type { YearChoice } from "@/lib/years";
+import { YearPicker } from "@/components/year-picker";
 
 interface HeroInputProps {
   wallet: string;
   apiKey: string;
-  taxYear: number;
+  /** Null until the page is running in the browser. */
+  choice: YearChoice | null;
+  now: Date;
   onWalletChange: (v: string) => void;
   onApiKeyChange: (v: string) => void;
-  onTaxYearChange: (v: number) => void;
+  onChoiceChange: (v: YearChoice) => void;
   onFetch: () => void;
   onCancel: () => void;
-  status: FetchStatus;
+  isLoading: boolean;
+  /** What is already on screen for this wallet. */
+  loaded: "none" | "partial" | "full";
 }
-
-const AVAILABLE_YEARS = (() => {
-  const current = new Date().getFullYear();
-  return [current - 1, current, current - 2, current - 3];
-})();
 
 const TRUST_BADGES = [
   { icon: Shield, label: "100% On-Device" },
@@ -35,13 +35,15 @@ const TRUST_BADGES = [
 export function HeroInput({
   wallet,
   apiKey,
-  taxYear,
+  choice,
+  now,
   onWalletChange,
   onApiKeyChange,
-  onTaxYearChange,
+  onChoiceChange,
   onFetch,
   onCancel,
-  status,
+  isLoading,
+  loaded,
 }: HeroInputProps) {
   const [showKeyGuide, setShowKeyGuide] = useState(false);
   const { publicKey, disconnect, connected } = useWallet();
@@ -50,8 +52,7 @@ export function HeroInput({
   const walletValid = wallet.length === 0 || isValidBase58(wallet);
   const apiKeyValid = apiKey.length === 0 || isValidHeliusKey(apiKey);
   const canFetch =
-    isValidBase58(wallet) && isValidHeliusKey(apiKey) && status !== "loading";
-  const isLoading = status === "loading";
+    isValidBase58(wallet) && isValidHeliusKey(apiKey) && !isLoading;
 
   const handleConnect = () => {
     setVisible(true);
@@ -101,7 +102,7 @@ export function HeroInput({
       <div className="glass-card mx-auto max-w-2xl space-y-[21px] rounded-2xl p-[34px] max-sm:p-[20px] max-sm:rounded-xl">
         <div className="space-y-[8px]">
           <div className="flex items-center justify-between">
-            <label className="flex items-center gap-[8px] text-sm font-medium text-white">
+            <label htmlFor="wallet" className="flex items-center gap-[8px] text-sm font-medium text-white">
               <Search className="h-4 w-4 text-[#06B6D4]" />
               Wallet Address
             </label>
@@ -125,6 +126,7 @@ export function HeroInput({
             )}
           </div>
           <Input
+            id="wallet"
             placeholder="Enter Solana wallet address..."
             value={wallet}
             onChange={(e) => onWalletChange(e.target.value.trim())}
@@ -139,11 +141,12 @@ export function HeroInput({
         </div>
 
         <div className="space-y-[8px]">
-          <label className="flex items-center gap-[8px] text-sm font-medium text-white">
+          <label htmlFor="helius-key" className="flex items-center gap-[8px] text-sm font-medium text-white">
             <Key className="h-4 w-4 text-[#06B6D4]" />
             Helius API Key
           </label>
           <Input
+            id="helius-key"
             placeholder="Enter your free Helius API key..."
             value={apiKey}
             onChange={(e) => onApiKeyChange(e.target.value.trim())}
@@ -195,32 +198,11 @@ export function HeroInput({
           </div>
         </div>
 
-        <div className="space-y-[8px]">
-          <label className="flex items-center gap-[8px] text-sm font-medium text-white">
-            <Calendar className="h-4 w-4 text-[#06B6D4]" />
-            Tax Year
-            <span className="font-normal text-white">(Jan 1 – Dec 31, UTC)</span>
-          </label>
-          <div className="flex gap-[8px]">
-            {AVAILABLE_YEARS.map((year) => (
-              <button
-                key={year}
-                onClick={() => onTaxYearChange(year)}
-                className={`flex-1 rounded-lg py-[8px] text-sm font-medium transition-all ${
-                  taxYear === year
-                    ? "bg-gradient-to-r from-[#0E7490] via-[#0891B2] to-[#5CE8FF] text-white btn-glow"
-                    : "bg-white/5 text-white hover:bg-white/10"
-                }`}
-              >
-                {year}
-              </button>
-            ))}
-          </div>
-        </div>
+        <YearPicker choice={choice} now={now} onChange={onChoiceChange} />
 
         <div className="space-y-[13px] pt-[8px]">
           {/* Success confirmation */}
-          {status === "success" && (
+          {loaded === "full" && !isLoading && (
             <div className="flex items-center justify-center gap-[8px] rounded-xl bg-[#06B6D4]/10 py-[13px] animate-fade-in">
               <CheckCircle2 className="h-5 w-5 text-[#06B6D4]" />
               <span className="text-sm font-medium text-[#06B6D4]">
@@ -245,10 +227,10 @@ export function HeroInput({
                 disabled={!canFetch}
                 className="btn-glow h-12 flex-1 bg-gradient-to-r from-[#0E7490] via-[#0891B2] to-[#5CE8FF] text-base font-semibold text-white hover:opacity-90 disabled:opacity-40"
               >
-                {status === "success" ? (
+                {loaded !== "none" ? (
                   <>
                     <RefreshCw className="mr-2 h-4 w-4" />
-                    Refetch Transactions
+                    {loaded === "full" ? "Refetch Transactions" : "Load the Rest"}
                   </>
                 ) : (
                   <>

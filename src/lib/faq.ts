@@ -30,7 +30,7 @@ export const FAQ_ITEMS = [
   },
   {
     q: "What tax year formats are supported?",
-    a: "LanaTax uses calendar year (Jan 1 - Dec 31, UTC) which is the standard for US tax reporting. You can select the tax year using the year picker. All timestamps are in UTC to avoid timezone ambiguity.",
+    a: "LanaTax uses calendar year (Jan 1 - Dec 31, UTC) which is the standard for US tax reporting. LanaTax loads the whole history once and gives every year its own tab, so you can switch between years or see All years together. Each tab has its own CSV. All timestamps are in UTC to avoid timezone ambiguity.",
   },
   {
     q: "Can I connect my wallet instead of pasting an address?",

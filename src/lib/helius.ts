@@ -9,6 +9,8 @@ const FAILED_PAUSE_MS = 600;
 export interface FetchProgress {
   loaded: number;
   currentPage: number;
+  /** Time of the oldest transaction read so far, in seconds. */
+  reached?: number;
   /** Set while the fees of failed transactions are being read. */
   failed?: { done: number; total: number };
 }
@@ -23,15 +25,20 @@ export class HeliusFetchError extends Error {
   }
 }
 
+/**
+ * Adds every transaction to `into`, newest first, and returns it. If `into`
+ * already holds some, reading carries on below the oldest of them. Whatever
+ * arrived before an error or a cancel is still in `into`.
+ */
 export async function fetchAllTransactions(
   wallet: string,
   apiKey: string,
   onProgress?: (progress: FetchProgress) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  into: HeliusTransaction[] = []
 ): Promise<HeliusTransaction[]> {
-  const allTransactions: HeliusTransaction[] = [];
-  const seen = new Set<string>();
-  let lastSignature: string | undefined;
+  const seen = new Set(into.map((tx) => tx.signature));
+  let lastSignature = into.at(-1)?.signature;
   let page = 0;
 
   while (true) {
@@ -45,16 +52,17 @@ export async function fetchAllTransactions(
     // The API says to go on until a page is empty, a short page is not the end.
     if (transactions.length === 0) break;
 
-    for (const tx of transactions) {
-      if (seen.has(tx.signature)) continue;
+    const fresh = transactions.filter((tx) => !seen.has(tx.signature)).map((tx) => slim(tx, wallet));
+    for (const tx of estimateMissingDates(fresh)) {
       seen.add(tx.signature);
-      allTransactions.push(slim(tx, wallet));
+      into.push(tx);
     }
     page++;
 
     onProgress?.({
-      loaded: allTransactions.length,
+      loaded: into.length,
       currentPage: page,
+      reached: into.at(-1)?.timestamp,
     });
 
     const oldest = transactions[transactions.length - 1].signature;
@@ -65,7 +73,7 @@ export async function fetchAllTransactions(
     await sleep(500, signal);
   }
 
-  return estimateMissingDates(allTransactions);
+  return into;
 }
 
 // Blocks have times from about here on.

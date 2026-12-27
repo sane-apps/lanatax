@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Download, Heart } from "lucide-react";
-import { downloadCsv } from "@/lib/csv";
+import { type CsvFile, csvFileName, downloadCsv } from "@/lib/csv";
 import { TAX_TYPE_LABELS } from "@/lib/constants";
 import { formatAmount, formatDateShort } from "@/lib/utils";
 import type { HeliusTransaction, TaxEvent } from "@/lib/types";
@@ -13,13 +13,15 @@ import type { HeliusTransaction, TaxEvent } from "@/lib/types";
 interface TaxExportTabProps {
   transactions: HeliusTransaction[];
   events: TaxEvent[];
-  note?: string;
+  file: CsvFile;
+  ready: boolean;
 }
 
 export function TaxExportTab({
   transactions,
   events,
-  note,
+  file,
+  ready,
 }: TaxExportTabProps) {
   const preview = useMemo(() => events.filter((e) => !e.flag).slice(0, 10), [events]);
 
@@ -55,8 +57,8 @@ export function TaxExportTab({
           </div>
 
           <div className="text-sm text-white/90">
-            {events.length} total tax events from{" "}
-            {transactions.length} transactions
+            {events.length.toLocaleString()} rows from{" "}
+            {transactions.length.toLocaleString()} transactions
             {events.length > 0 && (
               <>
                 {" "}
@@ -139,7 +141,7 @@ export function TaxExportTab({
 
           {events.length > preview.length && (
             <p className="mt-[13px] text-sm text-white">
-              Showing {preview.length} of {events.length} events. All of them are in the CSV.
+              Showing {preview.length} of {events.length.toLocaleString()} rows. All of them are in the CSV.
             </p>
           )}
         </CardContent>
@@ -147,13 +149,17 @@ export function TaxExportTab({
 
       {/* Download button — always available */}
       <Button
-        onClick={() => downloadCsv(events, note)}
-        disabled={events.length === 0}
+        onClick={() => downloadCsv(events, file)}
+        disabled={events.length === 0 || !ready}
         className="h-[55px] w-full gap-[8px] bg-gradient-to-r from-[#0E7490] via-[#0891B2] to-[#5CE8FF] text-base font-semibold text-white hover:opacity-90 disabled:opacity-40"
       >
         <Download className="h-4.5 w-4.5" />
-        Download CSV ({events.length} events)
+        Download {file.incomplete && "incomplete "}CSV ({events.length.toLocaleString()} rows)
       </Button>
+      <p className="text-center text-sm text-white/90">
+        {csvFileName(file)}
+        {file.choice !== "all" && ". For one file with everything, pick All years above."}
+      </p>
 
       {/* Post-download support prompt */}
       <div className="flex items-center justify-center gap-[8px] rounded-xl bg-white/[0.03] py-[13px] text-sm text-white">

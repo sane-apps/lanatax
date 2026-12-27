@@ -1,16 +1,12 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { AnimatedBackground } from "@/components/animated-background";
 import { Header } from "@/components/header";
 import { WalletProvider } from "@/components/wallet-provider";
 import { HeroInput } from "@/components/hero-input";
 import { FetchProgress } from "@/components/fetch-progress";
-import { StatsCards } from "@/components/stats-cards";
-import { UsdTotals } from "@/components/usd-totals";
-import { TxTabs } from "@/components/tx-tabs";
-import { Disclaimer } from "@/components/disclaimer";
 import { Footer } from "@/components/footer";
 import { EmptyState } from "@/components/empty-state";
 import { HowItWorks } from "@/components/how-it-works";
@@ -18,16 +14,13 @@ import { SaneAppsShowcase } from "@/components/saneapps-showcase";
 import { FAQSection } from "@/components/faq-section";
 import { SupportSection } from "@/components/support-section";
 import { StructuredData } from "@/components/structured-data";
-import { useTransactions } from "@/hooks/use-transactions";
-import { useLocalStorageString } from "@/hooks/use-local-storage";
-import { loadTokenNames } from "@/lib/tokens";
-import { mapTransactionsToTaxEvents } from "@/lib/tax-mapper";
-import { loadSOLPrices, type PriceMap } from "@/lib/prices";
+import { Results } from "@/components/results";
+import { useHistory } from "@/hooks/use-history";
+import { useHydrated } from "@/hooks/use-hydrated";
+import { getSaved, removeSaved, save, useSavedString } from "@/hooks/use-local-storage";
 import { OLD_STORAGE_KEYS, STORAGE_KEYS } from "@/lib/constants";
-import { isValidHeliusKey } from "@/lib/utils";
-import type { TokenInfo, WalletHistory } from "@/lib/types";
-
-const DEFAULT_TAX_YEAR = new Date().getFullYear() - 1;
+import { choiceCoverage, readSavedHistory } from "@/lib/history";
+import { readChoice, saveChoice, type YearChoice } from "@/lib/years";
 
 export default function Home() {
   return (
@@ -38,203 +31,104 @@ export default function Home() {
 }
 
 function HomeContent() {
-  const [wallet, setWallet] = useLocalStorageString(STORAGE_KEYS.WALLET);
-  const [apiKey, setApiKey] = useLocalStorageString(STORAGE_KEYS.API_KEY);
-  const [taxYear, setTaxYear] = useState(() => {
-    if (typeof window === "undefined") return DEFAULT_TAX_YEAR;
-    try {
-      const stored = localStorage.getItem(STORAGE_KEYS.TAX_YEAR);
-      if (stored) {
-        const parsed = parseInt(stored, 10);
-        if (!isNaN(parsed) && parsed >= 2020 && parsed <= new Date().getFullYear()) {
-          return parsed;
-        }
-      }
-    } catch { /* ignore */ }
-    return DEFAULT_TAX_YEAR;
-  });
+  // The page is built ahead of time, so nothing that depends on today's date or
+  // on this browser's storage is drawn until it is running in the browser.
+  const hydrated = useHydrated();
+  const [now] = useState(() => new Date());
+  const [wallet, setWallet] = useSavedString(STORAGE_KEYS.WALLET);
+  const [apiKey, setApiKey] = useSavedString(STORAGE_KEYS.API_KEY);
+  const [savedChoice, setSavedChoice] = useSavedString(STORAGE_KEYS.YEAR_CHOICE);
+  const choice = hydrated ? readChoice(savedChoice, now) : null;
+  const { history, loading, stopped, progress, load, cancel, restore } = useHistory();
 
-  // Persist tax year selection
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.TAX_YEAR, String(taxYear));
-    } catch { /* ignore */ }
-  }, [taxYear]);
-  const [tokenMap, setTokenMap] = useState<Map<string, TokenInfo>>(new Map());
-  const [solPrices, setSolPrices] = useState<PriceMap>(new Map());
-  const [pricesMissing, setPricesMissing] = useState(false);
-
-  const {
-    status,
-    wallet: loadedWallet,
-    transactions,
-    missingFailedFees,
-    error,
-    progress,
-    fetchTransactions,
-    cancel,
-    setHistory,
-  } = useTransactions();
-
-  // Filter transactions to the selected tax year
-  const filteredTransactions = useMemo(() => {
-    const yearStart = Date.UTC(taxYear, 0, 1) / 1000;
-    const yearEnd = Date.UTC(taxYear + 1, 0, 1) / 1000;
-    return transactions.filter(
-      (tx) => tx.timestamp >= yearStart && tx.timestamp < yearEnd
-    );
-  }, [transactions, taxYear]);
-
-  const events = useMemo(
-    () => mapTransactionsToTaxEvents(filteredTransactions, loadedWallet, tokenMap, solPrices, transactions),
-    [filteredTransactions, loadedWallet, tokenMap, solPrices, transactions]
+  const handleChoice = useCallback(
+    (next: YearChoice) => setSavedChoice(saveChoice(next, now)),
+    [now, setSavedChoice]
   );
 
-  // Look up the names of tokens that have none yet
-  const askedFor = useRef(new Set<string>());
+  // Bring back what was loaded on the last visit
   useEffect(() => {
-    if (!isValidHeliusKey(apiKey)) return;
-    const missing = [...new Set(events.map((e) => e.assetAddress))].filter(
-      (mint) => mint && !askedFor.current.has(mint)
-    );
-    if (missing.length === 0) return;
-    missing.forEach((mint) => askedFor.current.add(mint));
-    loadTokenNames(missing, apiKey).then((names) => {
-      if (names.size > 0) setTokenMap((prev) => new Map([...prev, ...names]));
-    });
-  }, [events, apiKey]);
+    OLD_STORAGE_KEYS.forEach(removeSaved);
+    const saved = readSavedHistory(getSaved(STORAGE_KEYS.HISTORY));
+    if (saved) restore(saved);
+  }, [restore]);
 
-  const hasTransactions = transactions.length > 0;
-  useEffect(() => {
-    if (!hasTransactions) return;
-    loadSOLPrices().then((prices) => {
-      setPricesMissing(prices == null);
-      if (prices) setSolPrices(prices);
-    });
-  }, [hasTransactions]);
+  const shown = history && history.transactions.length > 0 ? history : null;
+  const mine = shown?.wallet === wallet ? shown : null;
 
-  // Restore cached transactions on mount
-  useEffect(() => {
-    try {
-      OLD_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key));
-      const cached = localStorage.getItem(STORAGE_KEYS.HISTORY);
-      if (cached) {
-        const parsed: WalletHistory = JSON.parse(cached);
-        if (parsed.wallet && Array.isArray(parsed.transactions) && parsed.transactions.length > 0) {
-          setHistory(parsed);
-        }
+  const handleLoad = useCallback(
+    async (target: string) => {
+      const rest = history?.wallet === target && !history.complete ? history : null;
+      const result = await load(target, apiKey, rest);
+      if (!result) return;
+      const { transactions, complete } = result.history;
+      // A reload that stopped part way does not replace a complete history.
+      if (!complete && history?.wallet === target && history.complete) return;
+      if (transactions.length === 0) {
+        if (complete) toast.info("No transactions found for this wallet");
+        removeSaved(STORAGE_KEYS.HISTORY);
+        return;
       }
-    } catch {
-      // ignore
-    }
-  }, [setHistory]);
-
-  const handleFetch = useCallback(async () => {
-    const result = await fetchTransactions(wallet, apiKey);
-    if (result && result.transactions.length > 0) {
-      try {
-        localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(result));
-      } catch {
-        // An older wallet's history must not come back in place of this one.
-        localStorage.removeItem(STORAGE_KEYS.HISTORY);
-        toast.warning("Could not cache transactions — localStorage may be full");
+      if (!save(STORAGE_KEYS.HISTORY, JSON.stringify(result.history))) {
+        // An older history must not come back in place of this one.
+        removeSaved(STORAGE_KEYS.HISTORY);
+        toast.warning("Too much history to keep in this browser. Download your CSV before you close the page.");
       }
-      toast.success(`Loaded ${result.transactions.length.toLocaleString()} transactions`);
-    } else if (result) {
-      toast.info("No transactions found for this wallet");
-    }
-  }, [wallet, apiKey, fetchTransactions]);
+      if (complete) toast.success(`Loaded ${transactions.length.toLocaleString()} transactions`);
+    },
+    [apiKey, history, load]
+  );
 
   return (
     <>
       <AnimatedBackground />
       <Header />
 
-      <main className="mx-auto min-h-screen max-w-6xl overflow-x-hidden px-[21px] sm:px-[34px]">
+      <main className="mx-auto min-h-screen max-w-6xl overflow-x-clip px-[21px] sm:px-[34px]">
         <HeroInput
           wallet={wallet}
           apiKey={apiKey}
-          taxYear={taxYear}
+          choice={choice}
+          now={now}
           onWalletChange={setWallet}
           onApiKeyChange={setApiKey}
-          onTaxYearChange={setTaxYear}
-          onFetch={handleFetch}
+          onChoiceChange={handleChoice}
+          onFetch={() => handleLoad(wallet)}
           onCancel={cancel}
-          status={status}
+          isLoading={loading}
+          loaded={mine ? choiceCoverage(mine, "all") : "none"}
         />
 
-        {/* Error banner */}
-        {status === "error" && error && (
-          <div className="mx-auto mb-[34px] max-w-2xl animate-fade-in rounded-xl border border-red-500/10 bg-red-500/5 px-[21px] py-[13px]">
-            <p className="text-sm text-red-300">{error}</p>
-          </div>
-        )}
+        <div role="alert">
+          {!loading && stopped && (
+            <div className="mx-auto mb-[34px] max-w-2xl animate-fade-in rounded-xl border border-red-500/20 bg-red-500/10 px-[21px] py-[13px]">
+              <p className="text-sm text-red-200">
+                {stopped}
+                {shown && " What had already loaded is kept below."}
+              </p>
+            </div>
+          )}
+        </div>
 
-        {/* Loading progress */}
-        {status === "loading" && (
+        {loading && (
           <div className="mb-[34px]">
-            <FetchProgress
-              loaded={progress.loaded}
-              currentPage={progress.currentPage}
-              failed={progress.failed}
-            />
+            <FetchProgress {...progress} />
           </div>
         )}
 
-        {/* Results */}
-        {status === "success" && transactions.length > 0 && (
-          <div className="space-y-[34px] pb-[34px] animate-fade-in">
-            {missingFailedFees && (
-              <div className="mx-auto max-w-2xl rounded-xl border border-amber-400/20 bg-amber-400/5 px-[21px] py-[13px] text-center">
-                <p className="text-sm text-white">
-                  The fees of failed transactions could not be loaded, so they are missing here.
-                  Fetch again to add them.
-                </p>
-              </div>
-            )}
-
-            {/* Year filter info */}
-            {filteredTransactions.length !== transactions.length && (
-              <div className="mx-auto max-w-2xl rounded-xl border border-[#06B6D4]/10 bg-[#06B6D4]/5 px-[21px] py-[13px] text-center">
-                <p className="text-sm text-white">
-                  Showing <span className="font-semibold">{filteredTransactions.length.toLocaleString()}</span> transactions
-                  for tax year <span className="font-semibold">{taxYear}</span>
-                  {" "}(out of {transactions.length.toLocaleString()} total)
-                </p>
-              </div>
-            )}
-
-            {filteredTransactions.length > 0 ? (
-              <>
-                <StatsCards transactions={filteredTransactions} events={events} />
-                <UsdTotals events={events} pricesMissing={pricesMissing} />
-                <TxTabs
-                  transactions={filteredTransactions}
-                  events={events}
-                  exportNote={
-                    missingFailedFees
-                      ? "INCOMPLETE: the fees of failed transactions could not be loaded."
-                      : undefined
-                  }
-                />
-                <Disclaimer />
-              </>
-            ) : (
-              <div className="flex flex-col items-center gap-[13px] py-[55px] text-center">
-                <p className="text-lg font-medium text-white">
-                  No transactions in {taxYear}
-                </p>
-                <p className="max-w-sm text-sm text-white/90">
-                  This wallet has no transactions between Jan 1 and Dec 31, {taxYear}.
-                  Try selecting a different tax year.
-                </p>
-              </div>
-            )}
-          </div>
+        {shown && choice !== null && (
+          <Results
+            key={shown.wallet}
+            history={shown}
+            apiKey={apiKey}
+            choice={choice}
+            now={now}
+            loading={loading}
+            onChoiceChange={handleChoice}
+            onLoadRest={() => handleLoad(shown.wallet)}
+          />
         )}
-
-        {/* Empty state */}
-        {status === "success" && transactions.length === 0 && <EmptyState />}
+        {history?.complete && !shown && !loading && <EmptyState />}
 
         {/* Info sections — always visible */}
         <div className="space-y-[89px] pt-[89px]">
