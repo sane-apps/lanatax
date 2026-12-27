@@ -23,7 +23,7 @@ export function useHistory() {
 
     setLoading(true);
     setStopped(null);
-    setProgress(NO_PROGRESS);
+    setProgress({ loaded: existing?.transactions.length ?? 0, currentPage: 0 });
     // Another wallet's figures must not stay on screen under a new address.
     setHistory((shown) => (shown?.wallet === wallet ? shown : null));
 

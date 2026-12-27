@@ -55,7 +55,7 @@ export function OverviewTab({ transactions, events }: OverviewTabProps) {
   return (
     <div className="grid gap-[21px] lg:grid-cols-2">
       {/* Pie chart */}
-      <Card className="glass-card animate-fade-in border-0 rounded-xl">
+      <Card className="glass-card animate-fade-in gap-0 border-0 rounded-xl py-0">
         <CardHeader className="pb-[8px] px-[21px] pt-[21px]">
           <CardTitle className="text-sm font-medium text-white/90">
             Transaction Types
@@ -112,7 +112,7 @@ export function OverviewTab({ transactions, events }: OverviewTabProps) {
       </Card>
 
       {/* Area chart */}
-      <Card className="glass-card animate-fade-in border-0 rounded-xl">
+      <Card className="glass-card animate-fade-in gap-0 border-0 rounded-xl py-0">
         <CardHeader className="pb-[8px] px-[21px] pt-[21px]">
           <CardTitle className="text-sm font-medium text-white/90">
             Transaction Volume

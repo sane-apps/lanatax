@@ -10,7 +10,7 @@ export function UsdTotals({ events, pricesMissing }: { events: TaxEvent[]; price
   const total = (value: number) => (trades === 0 && incomplete ? "N/A" : usd(value));
 
   return (
-    <Card className="glass-card animate-fade-in rounded-xl border-0">
+    <Card className="glass-card animate-fade-in rounded-xl border-0 py-0">
       <CardContent className="space-y-[13px] p-[21px] text-sm text-white/90">
         <div className="grid gap-[13px] sm:grid-cols-2">
           {[

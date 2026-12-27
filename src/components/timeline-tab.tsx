@@ -141,7 +141,11 @@ export function TimelineTab({ transactions, events }: TimelineTabProps) {
       {shown.length > 0 ? (
         <RowList items={shown} open={open} onToggle={toggle} />
       ) : (
-        <p className="py-[55px] text-center text-white/90">No transactions match your filters.</p>
+        <p className="py-[55px] text-center text-white/90">
+          {visible.length === 0
+            ? "Everything here is hidden as possible spam, dust or no effect. Untick the box above to see it."
+            : "No transactions match your filters."}
+        </p>
       )}
     </div>
   );

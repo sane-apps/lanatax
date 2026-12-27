@@ -45,7 +45,7 @@ export function StatsCards({ transactions, events }: StatsCardsProps) {
       {cards.map((card) => (
         <Card
           key={card.label}
-          className="glass-card animate-fade-in border-0 rounded-xl"
+          className="glass-card animate-fade-in border-0 rounded-xl py-0"
         >
           <CardContent className="p-[21px]">
             <div className="mb-[13px] flex items-center gap-[8px]">

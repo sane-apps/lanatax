@@ -36,7 +36,7 @@ export function TaxExportTab({
   return (
     <div className="space-y-[21px]">
       {/* Summary */}
-      <Card className="glass-card animate-fade-in border-0 rounded-xl">
+      <Card className="glass-card animate-fade-in gap-0 border-0 rounded-xl py-0">
         <CardHeader className="pb-[13px] px-[21px] pt-[21px]">
           <CardTitle className="text-sm font-medium text-white/90">
             Tax Event Summary
@@ -71,7 +71,7 @@ export function TaxExportTab({
       </Card>
 
       {/* Preview table */}
-      <Card className="glass-card animate-fade-in border-0 rounded-xl">
+      <Card className="glass-card animate-fade-in gap-0 border-0 rounded-xl py-0">
         <CardHeader className="pb-[13px] px-[21px] pt-[21px]">
           <div className="flex items-center justify-between">
             <CardTitle className="text-sm font-medium text-white/90">
