@@ -172,7 +172,7 @@ function RowList({
   }, []);
 
   // TanStack Virtual returns function-heavy objects that React Compiler intentionally skips.
-  // eslint-disable-next-line react-hooks/incompatible-library
+   
   const virtualizer = useWindowVirtualizer({
     count: items.length,
     estimateSize: () => 49,
