@@ -12,7 +12,7 @@ export function formatAddress(address: string, chars = 4): string {
 
 /** Text written by strangers, without hidden characters or line breaks. */
 export function cleanText(text: string): string {
-  return text.normalize("NFKC").replace(/\s+/g, " ").replace(/\p{C}/gu, "").trim();
+  return text.normalize("NFKC").replace(/\s+/g, " ").replace(/[\p{C}\p{Default_Ignorable_Code_Point}]/gu, "").trim();
 }
 
 /** Shortens a plain decimal string for the screen without hiding tiny amounts. */

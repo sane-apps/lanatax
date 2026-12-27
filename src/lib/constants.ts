@@ -43,3 +43,12 @@ export const TAX_TYPE_LABELS: Record<string, string> = {
   RENT_RETURNED: "Account Deposit Returned",
   NO_CHANGE: "No Change",
 };
+
+// The real address of each dollar stablecoin, counted as one dollar each.
+// mSOL and stSOL are left out on purpose, they follow the price of SOL.
+export const STABLECOINS: { address: string; symbol: string; name: string }[] = [
+  { address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", symbol: "USDC", name: "USD Coin" },
+  { address: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", symbol: "USDT", name: "Tether USD" },
+  { address: "USDH1SM1ojwWUga67PGrgFWUHibbjqMvuMaDkRJTgkX", symbol: "USDH", name: "USDH Hubble Stablecoin" },
+  { address: "USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB", symbol: "USD1", name: "World Liberty Financial USD" },
+];

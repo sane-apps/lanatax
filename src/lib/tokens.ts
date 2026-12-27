@@ -1,36 +1,29 @@
-import { HELIUS_RPC_BASE } from "./constants";
+import { HELIUS_RPC_BASE, STABLECOINS } from "./constants";
 import type { TokenInfo } from "./types";
 import { cleanText, formatAddress } from "./utils";
 
 const ASSETS_PER_REQUEST = 1000;
 
-// The tokens most often copied by fakes. Only these addresses are the real ones.
-const MAJOR: [address: string, symbol: string, name: string][] = [
-  ["EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "USDC", "USD Coin"],
-  ["Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", "USDT", "Tether USD"],
-  ["USDH1SM1ojwWUga67PGrgFWUHibbjqMvuMaDkRJTgkX", "USDH", "USDH Hubble Stablecoin"],
-  ["USD1ttGYvFfqUh3MKP2VzS1fEFGvxnnW5n1T5PXuoKS", "USD1", "World Liberty Financial USD"],
-];
 const majorTokens = new Map<string, TokenInfo>(
-  MAJOR.map(([address, symbol, name]) => [address, { address, symbol, name, priced: true }])
+  STABLECOINS.map((coin) => [coin.address, { ...coin, priced: true }])
 );
 
-// Letters from other alphabets that look like the ones in the names below.
-const LOOKALIKES: Record<string, string> = Object.fromEntries(
-  ["CСϹⅭ", "DᎠ", "HНΗᎻ", "LᏞⅬ", "NΝ", "OОΟՕ0", "SЅՏᏚ", "TТΤᎢ", "UՍ", "WԜᎳ", "AАΑ", "EЕΕ", "RᎡ", "IІΙ1", "1l|"].flatMap(
-    (group) => [...group].slice(1).map((letter) => [letter, group[0]])
+// Characters that look alike on screen, each group read as its first one.
+const LOOKALIKES = new Map(
+  ["CСϹcсϲ", "DᎠ", "HНΗᎻ", "LIl1|IІΙіιⅼǀ", "NΝ", "OОΟՕ0oоο", "SЅՏᏚsѕ", "TТΤᎢ", "UՍ", "WԜᎳ", "AАΑaа", "EЕΕeе", "RᎡ"].flatMap(
+    (group) => [...group].map((letter) => [letter, group[0]] as const)
   )
 );
 /** How a name reads at a glance: no symbols, spaces, case or lookalike letters. */
 function looksLike(name: string): string {
-  return [...name.toUpperCase()]
-    .map((c) => LOOKALIKES[c] ?? c)
+  return [...name]
+    .map((c) => LOOKALIKES.get(c) ?? LOOKALIKES.get(c.toUpperCase()) ?? c.toUpperCase())
     .join("")
     .replace(/[^\p{L}\p{N}]/gu, "");
 }
 const protectedNames = new Map(
   [["SOL", "SOL"], ["WSOL", "SOL"], ["Solana", "SOL"], ["Wrapped SOL", "SOL"]]
-    .concat(MAJOR.flatMap(([, symbol, name]) => [[symbol, symbol], [name, symbol]]))
+    .concat(STABLECOINS.flatMap(({ symbol, name }) => [[symbol, symbol], [name, symbol]]))
     .map(([name, symbol]) => [looksLike(name), symbol])
 );
 

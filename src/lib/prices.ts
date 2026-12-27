@@ -1,13 +1,8 @@
+import { STABLECOINS } from "./constants";
+
 const COINGECKO_BASE = "https://api.coingecko.com/api/v3";
 
-// Known stablecoins (mint address -> true)
-const STABLECOIN_MINTS = new Set([
-  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
-  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",  // USDT
-  "USDH1SM1ojwWUga67PGrgFWUHibbjqMvuMaDkRJTgkX",   // USDH
-  // stSOL and mSOL intentionally excluded — they track SOL price, not $1
-  "USD1ttGYvFfqUh3MKP2VzS1fEFGvxnnW5n1T5PXuoKS",   // USD1
-]);
+const STABLECOIN_MINTS = new Set(STABLECOINS.map((coin) => coin.address));
 
 // Map of date string "YYYY-MM-DD" -> SOL price in USD
 export type PriceMap = Map<string, number>;
