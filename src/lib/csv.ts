@@ -2,6 +2,13 @@ import Papa from "papaparse";
 import type { TaxEvent } from "./types";
 import { cleanText } from "./utils";
 
+/** Cents, with more digits under a dollar so that many small fees still add up. */
+function usd(value: number | null): string {
+  if (value == null) return "N/A";
+  if (value >= 1) return (Math.round((value + 1e-9) * 100) / 100).toFixed(2);
+  return value.toFixed(6).replace(/0{1,4}$/, "");
+}
+
 function header(note?: string): string {
   return [
     "# LanaTax Export - FOR INFORMATIONAL PURPOSES ONLY",
@@ -16,7 +23,6 @@ function header(note?: string): string {
 }
 
 export function generateCsv(events: TaxEvent[], note?: string): string {
-  const usd = (value: number | null) => (value != null ? value.toFixed(2) : "N/A");
   const rows = events.map((e) => ({
     "Date (UTC)": e.date.toISOString().slice(0, 19).replace("T", " "),
     Type: e.type,

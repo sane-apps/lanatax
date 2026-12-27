@@ -65,7 +65,20 @@ export async function fetchAllTransactions(
     await sleep(500, signal);
   }
 
-  return allTransactions;
+  return estimateMissingDates(allTransactions);
+}
+
+// Blocks have times from about here on.
+const FIRST_DATED = { slot: 40_949_556, timestamp: Date.UTC(2020, 9, 12, 5, 16, 5) / 1000 };
+const SECONDS_PER_SLOT = 0.55;
+
+/** The earliest transactions come with no time at all. Block numbers give a fair guess. */
+export function estimateMissingDates(transactions: HeliusTransaction[]): HeliusTransaction[] {
+  return transactions.map((tx) => {
+    if (tx.timestamp) return tx;
+    const seconds = Math.round((FIRST_DATED.slot - tx.slot) * SECONDS_PER_SLOT);
+    return { ...tx, timestamp: FIRST_DATED.timestamp - Math.max(seconds, 1), dateEstimated: true };
+  });
 }
 
 /** Keep only what concerns this wallet, so that more history fits in the browser's storage. */

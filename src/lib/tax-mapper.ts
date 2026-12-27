@@ -1,7 +1,7 @@
 import type { HeliusTransaction, TaxEvent, TaxEventType, TokenInfo } from "./types";
 import { assetName, isKnownToken } from "./tokens";
 import { getSOLPrice, isStablecoin, type PriceMap } from "./prices";
-import { decimalString, everOwned, walletChange, type Movement, type WalletChange } from "./movements";
+import { decimalString, knownFrom, oldestFirst, walletChange, type Movement, type WalletChange } from "./movements";
 
 const ZERO = BigInt(0);
 // Incoming amounts this small are sent to get an address noticed, not to pay.
@@ -9,7 +9,9 @@ const DUST_LAMPORTS = BigInt(100_000); // 0.0001 SOL
 const DUST_USD = 0.01;
 
 // Assets go both ways in these without one being the price of the other.
-const NOT_A_TRADE = /BURN|LISTING|BID|STAKE|LIQUIDITY|DEPOSIT|WITHDRAW|CLAIM|LOAN|BORROW|REPAY|LEND|MIGRATE|CLOSE/;
+const NOT_A_TRADE = /BURN|LISTING|BID|STAKE|LIQUIDITY|DEPOSIT|WITHDRAW|CLAIM|LOAN|BORROW|REPAY|LEND|MIGRATE/;
+// Burning an NFT gives back the deposits behind it, never more than this each.
+const LARGEST_BURN_REFUND = BigInt(50_000_000);
 
 /**
  * Rows for the export, oldest first. Every transaction gets at least one row.
@@ -23,21 +25,21 @@ export function mapTransactionsToTaxEvents(
   solPrices?: PriceMap,
   history: HeliusTransaction[] = transactions
 ): TaxEvent[] {
-  const own = everOwned(history, wallet);
+  const known = knownFrom(history, wallet);
 
-  // Tokens the wallet has itself sent, sold or bought are not unasked-for.
+  // Tokens the wallet has itself bought, sent or sold are not unasked-for.
   const used = new Set<string>();
   for (const tx of history) {
-    if (tx.feePayer !== wallet) continue;
-    for (const m of walletChange(tx, wallet, own).movements) used.add(m.mint);
+    const chosen = tx.feePayer === wallet || isBuyer(tx, wallet);
+    for (const m of walletChange(tx, wallet, known).movements) {
+      if (chosen || m.raw < ZERO) used.add(m.mint);
+    }
   }
 
-  return [...transactions]
-    .sort((a, b) => a.timestamp - b.timestamp || a.slot - b.slot)
-    .flatMap((tx) => {
-      const price = solPrices ? getSOLPrice(solPrices, tx.timestamp) : null;
-      return mapTransaction(tx, wallet, walletChange(tx, wallet, own), tokenMap, price, used);
-    });
+  return oldestFirst(transactions).flatMap((tx) => {
+    const price = solPrices ? getSOLPrice(solPrices, tx.timestamp) : null;
+    return mapTransaction(tx, wallet, burnRefund(tx, walletChange(tx, wallet, known)), tokenMap, price, used);
+  });
 }
 
 function mapTransaction(
@@ -51,7 +53,9 @@ function mapTransaction(
   const base = {
     date: new Date(tx.timestamp * 1000),
     txSignature: tx.signature,
-    description: tx.description || readableType(tx.type),
+    description:
+      (tx.dateEstimated ? "Date estimated, the chain has none for this one. " : "") +
+      (tx.description || readableType(tx.type)),
   };
   const main = change.movements.filter((m) => m.kind !== "RENT");
   const trade = isTrade(tx, change, main);
@@ -59,9 +63,11 @@ function mapTransaction(
 
   const events: TaxEvent[] = main.map((m) => {
     const incoming = m.raw > ZERO;
-    const type = trade ? tradeType(tx, m) : plainType(tx, wallet, m, change.paidFee);
+    const type = trade ? tradeType(tx, m) : plainType(tx, wallet, m, change);
     const value = marketValue(m, solPrice);
-    const traded = tradeValues ? tradeValues.get(m) ?? null : type === "NFT_SALE" ? value : null;
+    // A bid is paid into escrow first, so the NFT can arrive on its own later.
+    const bidUsd = type === "NFT_PURCHASE" && !trade ? bidValue(tx, main, solPrice) : null;
+    const traded = tradeValues ? tradeValues.get(m) ?? null : type === "NFT_SALE" ? value : bidUsd;
     return {
       ...base,
       type,
@@ -69,7 +75,7 @@ function mapTransaction(
       asset: m.kind === "SOL" ? "SOL" : assetName(m.mint, tokenMap, m.name),
       assetAddress: m.mint,
       amount: decimalString(m.raw, m.decimals),
-      costBasisUsd: trade && incoming ? traded : null,
+      costBasisUsd: (trade || type === "NFT_PURCHASE") && incoming ? traded : null,
       proceedsUsd: (trade && !incoming) || (!trade && type === "NFT_SALE") ? traded : null,
       valueUsd: value ?? traded,
       flag: flagFor(m, change.paidFee, value, tokenMap, used),
@@ -94,8 +100,8 @@ function mapTransaction(
     if (m.kind !== "RENT") continue;
     events.push(
       m.raw < ZERO
-        ? solRow("RENT_PAID", m.raw, "Deposit to open a token account")
-        : solRow("RENT_RETURNED", m.raw, "Deposit returned from a closed token account")
+        ? solRow("RENT_PAID", m.raw, "Refundable deposit to open an account")
+        : solRow("RENT_RETURNED", m.raw, "Refundable deposit returned")
     );
   }
 
@@ -125,6 +131,8 @@ function mapTransaction(
 function isTrade(tx: HeliusTransaction, change: WalletChange, main: Movement[]): boolean {
   if (!main.some((m) => m.raw > ZERO) || !main.some((m) => m.raw < ZERO)) return false;
   if (tx.type === "SWAP" || tx.type === "NFT_SALE") return true;
+  // Creating a token costs SOL, but nothing was bought.
+  if (tx.type === "TOKEN_MINT" && !main.some((m) => m.kind === "NFT")) return false;
   return change.paidFee && !NOT_A_TRADE.test(tx.type);
 }
 
@@ -134,18 +142,53 @@ function tradeType(tx: HeliusTransaction, m: Movement): TaxEventType {
   return "BUY";
 }
 
-function plainType(tx: HeliusTransaction, wallet: string, m: Movement, paidFee: boolean): TaxEventType {
+function plainType(tx: HeliusTransaction, wallet: string, m: Movement, change: WalletChange): TaxEventType {
+  const { paidFee, burned } = change;
   const incoming = m.raw > ZERO;
   if (m.kind === "SOL") {
     if (!incoming && /^(STAKE_SOL|INIT_STAKE)$/.test(tx.type)) return "STAKE";
     if (incoming && (tx.type === "UNSTAKE_SOL" || tx.source === "STAKE_PROGRAM")) return "UNSTAKE";
   } else {
-    if (!incoming && tx.type.includes("BURN")) return "BURN";
+    if (!incoming && (burned || tx.type.includes("BURN"))) return "BURN";
     if (incoming && tx.type.includes("MINT") && paidFee) return "MINT";
+    if (incoming && m.kind === "NFT" && isBuyer(tx, wallet)) return "NFT_PURCHASE";
     if (incoming && !paidFee && !senderOf(tx, wallet, m.mint)) return "AIRDROP";
   }
   if (incoming && tx.type === "NFT_SALE" && tx.events?.nft?.seller === wallet && m.kind !== "NFT") return "NFT_SALE";
   return incoming ? "TRANSFER_IN" : "TRANSFER_OUT";
+}
+
+function isBuyer(tx: HeliusTransaction, wallet: string): boolean {
+  return tx.type === "NFT_SALE" && tx.events?.nft?.buyer === wallet;
+}
+
+/** The sale price of a lone NFT, when it was paid earlier and in SOL. */
+function bidValue(tx: HeliusTransaction, main: Movement[], solPrice: number | null): number | null {
+  const lamports = tx.events?.nft?.amount;
+  if (!lamports || solPrice == null) return null;
+  if (main.some((m) => m.raw < ZERO) || main.filter((m) => m.kind !== "SOL").length !== 1) return null;
+  return (lamports / 1e9) * solPrice;
+}
+
+/** SOL that comes back when the wallet burns its own NFTs is a deposit, not a sale. */
+function burnRefund(tx: HeliusTransaction, change: WalletChange): WalletChange {
+  const out = change.movements.filter((m) => m.raw < ZERO);
+  const refund = change.movements.find((m) => m.kind === "SOL" && m.raw > ZERO);
+  const burned = (m: Movement) =>
+    m.kind === "NFT" &&
+    tx.tokenTransfers.some((t) => t.mint === m.mint && t.fromUserAccount && !t.toUserAccount);
+  if (!refund || out.length === 0 || !out.every(burned)) return change;
+  if (tx.type === "NFT_SALE" || refund.raw > LARGEST_BURN_REFUND * BigInt(out.length)) return change;
+
+  const deposits = change.movements.filter((m) => m.kind === "RENT").reduce((sum, m) => sum + m.raw, refund.raw);
+  return {
+    ...change,
+    burned: true,
+    movements: [
+      ...change.movements.filter((m) => m !== refund && m.kind !== "RENT"),
+      { kind: "RENT", mint: "", raw: deposits, decimals: 9 },
+    ],
+  };
 }
 
 function senderOf(tx: HeliusTransaction, wallet: string, mint: string): string | null {

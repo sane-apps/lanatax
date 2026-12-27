@@ -8,6 +8,8 @@ export interface HeliusTransaction {
   feePayer: string;
   slot: number;
   timestamp: number;
+  /** The chain kept no time for its first months, so this one is worked out. */
+  dateEstimated?: boolean;
   tokenTransfers: TokenTransfer[];
   accountData: AccountData[];
   transactionError: string | null;

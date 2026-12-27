@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import Papa from "papaparse";
 import { generateCsv } from "../src/lib/csv";
-import { fetchAllTransactions, fetchFailedTransactions } from "../src/lib/helius";
+import { estimateMissingDates, fetchAllTransactions, fetchFailedTransactions } from "../src/lib/helius";
 import { decimalString } from "../src/lib/movements";
 import { mapTransactionsToTaxEvents } from "../src/lib/tax-mapper";
 import { assetName } from "../src/lib/tokens";
@@ -164,6 +164,64 @@ test("every transaction has a row, even one that changed nothing or failed", () 
   assert.deepEqual(rows.map((r) => r.txSignature), [nothing.signature, failed.signature]);
   assert.deepEqual(brief(rows), ["NO_CHANGE  0 ", "FEE Out 0.000005 SOL"]);
   assert.equal(rows[1].description, "Network fee: Failed transaction");
+});
+
+const burnTransfer = [{ fromUserAccount: ME, toUserAccount: "", mint: NFT, tokenStandard: "NonFungible" }];
+
+test("SOL given back for burning an NFT is a refund, not a sale", () => {
+  const rows = rowsFor(
+    tx([sol(ME, 10_000_000 - 5000), token(ME, NFT, "-1", 0)], { type: "UNKNOWN", tokenTransfers: burnTransfer })
+  );
+  assert.deepEqual(rows.map((r) => `${r.type} ${r.amount}`), ["BURN 1", "RENT_RETURNED 0.01", "FEE 0.000005"]);
+  assert.ok(rows.every((r) => r.proceedsUsd == null && r.costBasisUsd == null));
+});
+
+test("a listing deposit that comes back is not part of the sale price", () => {
+  const nft = { seller: ME, buyer: OTHER, amount: 500_000_000, nfts: [] };
+  const listed = tx([sol(ME, -2_239_160), sol("Listing", 2_234_160)], { type: "NFT_LISTING" });
+  // The buyer opens an account of their own in the same transaction.
+  const sold = tx([sol(ME, 502_234_160), sol("Listing", -2_234_160), sol("BuyerAccount", RENT), token(ME, NFT, "-1", 0)], {
+    type: "NFT_SALE",
+    feePayer: OTHER,
+    events: { nft },
+  });
+  const rows = rowsFor(listed, sold);
+  assert.deepEqual(rows.map((r) => `${r.type} ${r.amount}`), [
+    "RENT_PAID 0.00223416", "FEE 0.000005", "BUY 0.5", "NFT_SALE 1", "RENT_RETURNED 0.00223416",
+  ]);
+  assert.equal(rows[3].proceedsUsd, 50);
+});
+
+test("an NFT won with an earlier bid is a purchase at the sale price", () => {
+  const nft = { seller: OTHER, buyer: ME, amount: 400_000_000, nfts: [] };
+  const [row] = rowsFor(tx([token(ME, NFT, "1", 0)], { type: "NFT_SALE", feePayer: OTHER, events: { nft } }));
+  assert.deepEqual([row.type, row.costBasisUsd, row.flag], ["NFT_PURCHASE", 40, ""]);
+});
+
+test("closing a marketplace listing by buying it is a trade", () => {
+  const rows = rowsFor(tx([sol(ME, -100_005_000), token(ME, COIN, "11", 0)], { type: "CLOSE_ITEM" }));
+  assert.deepEqual(rows.map((r) => r.type), ["SELL", "BUY", "FEE"]);
+  assert.equal(rows[1].costBasisUsd, 10);
+});
+
+test("creating a token is not buying one", () => {
+  const rows = rowsFor(tx([sol(ME, -27_005_000), token(ME, COIN, "1000000")], { type: "TOKEN_MINT" }));
+  assert.deepEqual(rows.map((r) => r.type), ["TRANSFER_OUT", "MINT", "FEE"]);
+  assert.equal(rows[1].costBasisUsd, null);
+});
+
+test("many tiny fees keep enough digits to add up", () => {
+  const [row] = csvRows(rowsFor(tx([sol(ME, -5000)])));
+  assert.equal(row["Value (USD)"], "0.0005");
+  const [big] = csvRows([{ ...rowsFor(tx([sol(ME, -5000)]))[0], valueUsd: 20.235 }]);
+  assert.equal(big["Value (USD)"], "20.24");
+});
+
+test("a transaction the chain has no time for is estimated and says so", () => {
+  const [early] = estimateMissingDates([tx([sol(ME, 5_000_000_000)], { feePayer: OTHER, slot: 34_717_827, timestamp: 0 })]);
+  const [row] = csvRows(rowsFor(early));
+  assert.match(row["Date (UTC)"], /^2020-0[89]-/);
+  assert.match(row.Description, /^Date estimated/);
 });
 
 test("spam and dust are marked and stay in the export", () => {

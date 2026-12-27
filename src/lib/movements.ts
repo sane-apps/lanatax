@@ -22,6 +22,8 @@ export interface WalletChange {
   fee: bigint;
   paidFee: boolean;
   movements: Movement[];
+  /** Everything sent was the wallet burning its own NFTs. */
+  burned?: boolean;
 }
 
 const ZERO = BigInt(0);
@@ -32,23 +34,52 @@ export function abs(value: bigint): bigint {
   return value < ZERO ? -value : value;
 }
 
-/** Token accounts and compressed NFTs the wallet has owned anywhere in its history. */
-export function everOwned(transactions: HeliusTransaction[], wallet: string): Set<string> {
-  const own = new Set<string>();
-  for (const tx of transactions) {
-    for (const account of tx.accountData ?? []) {
-      for (const change of account.tokenBalanceChanges ?? []) {
-        if (change.userAccount === wallet) own.add(change.tokenAccount);
+/** What the wallet's whole history says that one transaction alone does not. */
+export interface Known {
+  /** Token accounts the wallet has owned. */
+  accounts: Set<string>;
+  /** Small deposits the wallet paid into an account and later got back in full. */
+  deposits: Set<string>;
+  /** Burns of compressed NFTs the wallet held. The burn does not name the owner. */
+  burns: Set<string>;
+}
+
+// Listing or opening an account locks up less than this.
+const LARGEST_DEPOSIT = 20_000_000;
+
+export function knownFrom(transactions: HeliusTransaction[], wallet: string): Known {
+  const known: Known = { accounts: new Set(), deposits: new Set(), burns: new Set() };
+  const opened = new Set<string>();
+  const held = new Set<string>();
+
+  for (const tx of oldestFirst(transactions)) {
+    for (const { account, nativeBalanceChange, tokenBalanceChanges } of tx.accountData ?? []) {
+      for (const change of tokenBalanceChanges ?? []) {
+        if (change.userAccount === wallet) known.accounts.add(change.tokenAccount);
+      }
+      if (account === wallet) continue;
+      const deposit = `${account}:${Math.abs(nativeBalanceChange)}`;
+      if (nativeBalanceChange > 0 && nativeBalanceChange <= LARGEST_DEPOSIT && tx.feePayer === wallet) {
+        opened.add(deposit);
+      } else if (nativeBalanceChange < 0 && opened.has(deposit)) {
+        known.deposits.add(deposit);
       }
     }
     for (const event of tx.events?.compressed ?? []) {
-      if (event.newLeafOwner === wallet) own.add(event.assetId);
+      if (event.newLeafOwner === wallet) held.add(event.assetId);
+      else if (/BURN/.test(event.type) && held.delete(event.assetId)) {
+        known.burns.add(`${tx.signature}:${event.assetId}`);
+      } else if (event.oldLeafOwner === wallet) held.delete(event.assetId);
     }
   }
-  return own;
+  return known;
 }
 
-export function walletChange(tx: HeliusTransaction, wallet: string, own: Set<string>): WalletChange {
+export function oldestFirst(transactions: HeliusTransaction[]): HeliusTransaction[] {
+  return [...transactions].sort((a, b) => a.timestamp - b.timestamp || a.slot - b.slot);
+}
+
+export function walletChange(tx: HeliusTransaction, wallet: string, known: Known): WalletChange {
   const paidFee = tx.feePayer === wallet;
   const fee = paidFee ? BigInt(tx.fee) : ZERO;
   const accounts = tx.accountData ?? [];
@@ -66,7 +97,7 @@ export function walletChange(tx: HeliusTransaction, wallet: string, own: Set<str
       const raw = BigInt(change.rawTokenAmount.tokenAmount);
       const mine =
         change.userAccount === wallet ||
-        (soldHere && raw < ZERO && own.has(change.tokenAccount));
+        (soldHere && raw < ZERO && known.accounts.has(change.tokenAccount));
       if (!mine) continue;
       if (isSOLMint(change.mint)) {
         wrappedSol += raw;
@@ -81,7 +112,7 @@ export function walletChange(tx: HeliusTransaction, wallet: string, own: Set<str
 
   const movements: Movement[] = [];
 
-  const rent = rentChange(accounts, wallet, own, wrappedSol, sol, paidFee);
+  const rent = rentChange(accounts, wallet, known, wrappedSol, sol, paidFee);
   if (rent !== ZERO) {
     sol -= rent;
     movements.push({ kind: "RENT", mint: "", raw: rent, decimals: 9 });
@@ -92,7 +123,7 @@ export function walletChange(tx: HeliusTransaction, wallet: string, own: Set<str
     if (raw === ZERO) continue;
     movements.push({ kind: isNft(tx, mint, raw, decimals) ? "NFT" : "TOKEN", mint, raw, decimals });
   }
-  movements.push(...compressedNfts(tx, wallet, own));
+  movements.push(...compressedNfts(tx, wallet, known));
 
   return { fee, paidFee, movements };
 }
@@ -105,26 +136,36 @@ export function walletChange(tx: HeliusTransaction, wallet: string, own: Set<str
 function rentChange(
   accounts: AccountData[],
   wallet: string,
-  own: Set<string>,
+  known: Known,
   wrappedSol: bigint,
   sol: bigint,
   paidFee: boolean
 ): bigint {
   let ownDeposits = -wrappedSol; // a wrapped SOL account also holds the SOL itself
-  let otherDeposits = ZERO;
+  let paid = ZERO;
+  let returned = ZERO;
   for (const { account, nativeBalanceChange } of accounts) {
     if (account === wallet || nativeBalanceChange === 0) continue;
-    if (own.has(account)) ownDeposits += BigInt(nativeBalanceChange);
-    else if (ACCOUNT_RENT.has(Math.abs(nativeBalanceChange))) otherDeposits += BigInt(nativeBalanceChange);
+    const size = Math.abs(nativeBalanceChange);
+    if (known.accounts.has(account)) {
+      ownDeposits += BigInt(nativeBalanceChange);
+      continue;
+    }
+    // Accounts opened for somebody else, closed before they ever held a token,
+    // or opened by a marketplace for a listing. When someone else pays the fee,
+    // only a deposit this wallet is known to have made counts.
+    const matched = known.deposits.has(`${account}:${size}`);
+    if (!matched && !(paidFee && ACCOUNT_RENT.has(size))) continue;
+    if (nativeBalanceChange < 0) returned += BigInt(size);
+    else if (paidFee) paid += BigInt(size);
   }
 
   if (sol === ZERO) return ZERO;
   let rent = ZERO;
   if (ownDeposits > ZERO && paidFee) rent -= ownDeposits;
   if (ownDeposits < ZERO && (paidFee || sol >= -ownDeposits)) rent -= ownDeposits;
-  // Accounts opened for somebody else, or closed before they ever held a token.
-  if (paidFee && otherDeposits > ZERO && sol - rent <= -otherDeposits) rent -= otherDeposits;
-  if (paidFee && otherDeposits < ZERO && sol - rent >= -otherDeposits) rent -= otherDeposits;
+  if (paid > ZERO && sol - rent <= -paid) rent -= paid;
+  if (returned > ZERO && sol - rent >= returned) rent += returned;
   return rent;
 }
 
@@ -136,12 +177,12 @@ function isNft(tx: HeliusTransaction, mint: string, raw: bigint, decimals: numbe
 }
 
 /** Compressed NFTs have no token balance, so they come from their own event. */
-function compressedNfts(tx: HeliusTransaction, wallet: string, own: Set<string>): Movement[] {
+function compressedNfts(tx: HeliusTransaction, wallet: string, known: Known): Movement[] {
   const net = new Map<string, { raw: bigint; name?: string }>();
   for (const event of tx.events?.compressed ?? []) {
     const burn = /BURN/.test(event.type);
-    // Burns do not name the owner.
-    const burnedMine = burn && (own.has(event.assetId) || event.oldLeafDelegate === wallet);
+    const burnedMine =
+      burn && (known.burns.has(`${tx.signature}:${event.assetId}`) || event.oldLeafDelegate === wallet);
     const from = event.oldLeafOwner ?? (burnedMine ? wallet : null);
     const to = burn ? null : event.newLeafOwner;
     if (from === to || (from !== wallet && to !== wallet)) continue;
