@@ -86,10 +86,8 @@ function HomeContent() {
 
   // Fetch SOL price history for the selected tax year
   useEffect(() => {
-    if (filteredTransactions.length === 0) {
-      setSolPrices(new Map());
-      return;
-    }
+    // Nothing to price. Prices are keyed by date, so any already loaded stay correct.
+    if (filteredTransactions.length === 0) return;
 
     const yearStart = Date.UTC(taxYear, 0, 1) / 1000;
     const yearEnd = Date.UTC(taxYear + 1, 0, 1) / 1000;
