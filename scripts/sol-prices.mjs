@@ -27,6 +27,7 @@ const LATEST = 15;
 // Public-domain (CC0) daily rates, used only to catch a wrong close. They are
 // taken some time after midnight, so they can honestly differ by a few percent.
 const CHECK_LIMIT = 0.08;
+const SKIPPED_LIMIT = 0.15;
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -101,13 +102,18 @@ export function agreed(closes, name) {
   return closes[0];
 }
 
-/** Stops when the outside rate is missing as well as when it is far away. */
-export function checked(close, rate, name) {
-  const gap = Math.abs(close / rate - 1);
-  if (!(rate > 0 && gap <= CHECK_LIMIT)) {
-    throw new Error(`${name}: our close ${close} could not be confirmed by the outside rate (${rate ?? "missing"}), not added`);
+/**
+ * Stops when the outside rate is far away or missing. That project skips a day
+ * now and then, so once a day is two days old and still has no rate, the close
+ * may be compared with the one before it instead.
+ */
+export function checked(close, rate, name, previous = null) {
+  const [other, limit, what] = previous ? [previous, SKIPPED_LIMIT, "the close before"] : [rate, CHECK_LIMIT, "the outside rate"];
+  const gap = Math.abs(close / other - 1);
+  if (!(other > 0 && gap <= limit)) {
+    throw new Error(`${name}: our close ${close} could not be confirmed by ${what} (${other ?? "missing"}), not added`);
   }
-  return `${(gap * 100).toFixed(1)}% from the outside rate`;
+  return `${(gap * 100).toFixed(1)}% from ${what}`;
 }
 
 async function main() {
@@ -124,7 +130,9 @@ async function main() {
     const rates = await getJson(
       `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@${iso(day + DAY)}/v1/currencies/sol.min.json`
     );
-    console.log(iso(day), close, checked(close, rates?.sol?.usd, iso(day)));
+    const rate = rates?.sol?.usd;
+    const skipped = !rate && today - day >= 2 * DAY;
+    console.log(iso(day), close, checked(close, rate, iso(day), skipped ? file.prices.findLast((p) => p) : null));
     file.prices.push(close);
     file.updated = iso(day);
     writeFileSync(path, JSON.stringify(file) + "\n");

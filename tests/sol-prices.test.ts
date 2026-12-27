@@ -37,4 +37,6 @@ test("a day is not added without a second pool and an outside rate that agree", 
   assert.throws(() => agreed([100], "day"), /too few/);
   assert.match(checked(100, 97, "day"), /3.1%/);
   for (const rate of [undefined, 0, NaN, 80]) assert.throws(() => checked(100, rate, "day"), /not added/);
+  assert.match(checked(100, undefined, "day", 90), /11.1% from the close before/);
+  assert.throws(() => checked(100, undefined, "day", 80), /not added/);
 });
