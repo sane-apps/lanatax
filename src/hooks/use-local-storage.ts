@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
+import { OLD_STORAGE_KEYS, STORAGE_KEYS } from "@/lib/constants";
+import { oldChoice } from "@/lib/years";
 
 // Used when the browser refuses to save, so that the page still works.
 const unsaved = new Map<string, string>();
@@ -43,6 +45,13 @@ export function removeSaved(key: string): void {
     // nothing was saved
   }
   listeners.forEach((listener) => listener());
+}
+
+/** Keeps the year a returning visitor picked before the year tabs. */
+export function moveOldYear(): void {
+  const old = oldChoice(getSaved(OLD_STORAGE_KEYS.TAX_YEAR));
+  if (old && getSaved(STORAGE_KEYS.YEAR_CHOICE) === null) save(STORAGE_KEYS.YEAR_CHOICE, old);
+  removeSaved(OLD_STORAGE_KEYS.TAX_YEAR);
 }
 
 /**

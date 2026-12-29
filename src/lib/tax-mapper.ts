@@ -68,6 +68,8 @@ function mapTransaction(
     // A bid is paid into escrow first, so the NFT can arrive on its own later.
     const bidUsd = type === "NFT_PURCHASE" && !trade ? bidValue(tx, main, solPrice) : null;
     const traded = tradeValues ? tradeValues.get(m) ?? null : isSaleProceeds(type) ? value : bidUsd;
+    const paid = (trade || type === "NFT_PURCHASE") && incoming;
+    const received = trade ? !incoming : isSaleProceeds(type);
     return {
       ...base,
       type,
@@ -75,11 +77,11 @@ function mapTransaction(
       asset: m.kind === "SOL" ? "SOL" : assetName(m.mint, tokenMap, m.name),
       assetAddress: m.mint,
       amount: decimalString(m.raw, m.decimals),
-      purchaseCostUsd: (trade || type === "NFT_PURCHASE") && incoming ? traded : null,
-      proceedsUsd: (trade && !incoming) || (!trade && isSaleProceeds(type)) ? traded : null,
+      purchaseCostUsd: paid ? traded : null,
+      proceedsUsd: received ? traded : null,
       valueUsd: value ?? traded,
       flag: flagFor(m, change.paidFee, value, tokenMap, used),
-      unpriced: (trade || type === "NFT_PURCHASE" || isSaleProceeds(type)) && traded == null,
+      unpriced: traded != null ? false : paid ? "paid" : received && "received",
     };
   });
 

@@ -1,7 +1,5 @@
 import { Card, CardContent } from "@/components/ui/card";
-import type { sumTrades } from "@/lib/totals";
-
-const usd = (value: number) => value.toLocaleString("en-US", { style: "currency", currency: "USD" });
+import { type sumTrades, totalText } from "@/lib/totals";
 
 interface UsdTotalsProps {
   totals: ReturnType<typeof sumTrades>;
@@ -10,24 +8,22 @@ interface UsdTotalsProps {
 }
 
 export function UsdTotals({ totals, pricesMissing, historyIncomplete }: UsdTotalsProps) {
-  const { paid, received, trades, unpriced, noValue } = totals;
-  const incomplete = unpriced > 0 || historyIncomplete;
-  const total = (value: number) => (trades === 0 && incomplete ? "N/A" : usd(value));
+  const { missing, unpriced, noValue } = totals;
 
   return (
     <Card className="glass-card animate-fade-in rounded-xl border-0 py-0">
       <CardContent className="space-y-[13px] p-[21px] text-sm text-white/90">
         <div className="grid gap-[13px] sm:grid-cols-2">
-          {[
-            ["Paid for purchases", total(paid)],
-            ["Received from sales", total(received)],
-          ].map(([label, value]) => (
-            <div key={label}>
+          {([
+            ["Paid for purchases", "paid"],
+            ["Received from sales", "received"],
+          ] as const).map(([label, column]) => (
+            <div key={column}>
               <p>
                 {label}
-                {incomplete && <span className="font-semibold text-amber-300"> (incomplete)</span>}
+                {(missing[column] > 0 || historyIncomplete) && <span className="font-semibold text-amber-300"> (incomplete)</span>}
               </p>
-              <p className="mt-[5px] text-xl font-bold text-white">{value}</p>
+              <p className="mt-[5px] text-xl font-bold text-white">{totalText(totals, column, historyIncomplete)}</p>
             </div>
           ))}
         </div>

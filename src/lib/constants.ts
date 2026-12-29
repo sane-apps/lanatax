@@ -9,8 +9,13 @@ export const STORAGE_KEYS = {
   HISTORY: "lanatax_history_3",
 } as const;
 
-// Saved by earlier versions without everything the figures need now.
-export const OLD_STORAGE_KEYS = ["lanatax_transactions", "lanatax_history", "lanatax_history_2", "lanatax_tax_year"];
+/** Saved by earlier versions. */
+export const OLD_STORAGE_KEYS = {
+  TAX_YEAR: "lanatax_tax_year",
+  // Without everything the figures need now, so it has to be loaded again.
+  HISTORY: "lanatax_history",
+  UNUSED: ["lanatax_transactions", "lanatax_history_2"],
+} as const;
 
 export const SOLSCAN_BASE = "https://solscan.io";
 

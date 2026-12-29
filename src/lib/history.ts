@@ -1,4 +1,10 @@
-import { fetchAllTransactions, fetchFailedTransactions, HeliusFetchError, type FetchProgress } from "./helius";
+import {
+  fetchAllTransactions,
+  fetchFailedTransactions,
+  fetchNewerTransactions,
+  HeliusFetchError,
+  type FetchProgress,
+} from "./helius";
 import type { HeliusTransaction, WalletHistory } from "./types";
 import { allYears, type YearChoice, yearOf, yearStart } from "./years";
 
@@ -69,9 +75,14 @@ export async function loadHistory(
   signal?: AbortSignal
 ): Promise<LoadResult> {
   const resume = existing && existing.wallet === wallet && !existing.complete ? existing : null;
-  const transactions = [...(resume?.transactions ?? [])];
+  let transactions = [...(resume?.transactions ?? [])];
 
   try {
+    // Joined on only once all of it is here, so there is never a gap in between.
+    if (resume) {
+      const newer = await fetchNewerTransactions(wallet, apiKey, transactions, onProgress, signal);
+      transactions = [...newer, ...transactions];
+    }
     await fetchAllTransactions(wallet, apiKey, onProgress, signal, transactions);
   } catch (err) {
     return { history: { wallet, transactions, missingFailedFees: true, complete: false }, stopped: reason(err) };

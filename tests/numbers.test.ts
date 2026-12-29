@@ -11,7 +11,7 @@ import { decimalString } from "../src/lib/movements";
 import { getSOLPrice, readPriceFile } from "../src/lib/prices";
 import { mapTransactionsToTaxEvents } from "../src/lib/tax-mapper";
 import { assetName } from "../src/lib/tokens";
-import { sumTrades } from "../src/lib/totals";
+import { sumTrades, totalText } from "../src/lib/totals";
 import type { AccountData, HeliusTransaction, TaxEvent } from "../src/lib/types";
 import { formatAmount } from "../src/lib/utils";
 
@@ -411,6 +411,23 @@ test("a trade on a day without a price is N/A, counted, and marks the totals inc
   assert.doesNotMatch(csv, /Cost Basis \(USD\)/);
   const complete = generateCsv(events.filter((e) => e.date.getTime() < (DAY + 86_400) * 1000));
   assert.doesNotMatch(complete, /INCOMPLETE/);
+});
+
+test("a total whose rows have no price is N/A, never $0.00, whatever the other one has", () => {
+  const swap = tx([sol(ME, -1_000_005_000), token(ME, COIN, "5000000")], { type: "SWAP" });
+  const rows = mapTransactionsToTaxEvents([swap], ME, new Map(), prices);
+  const sale = rows.find((e) => e.type === "SELL")!;
+  const purchase = rows.find((e) => e.type === "BUY")!;
+  const show = (events: typeof rows, partLoaded = false) => {
+    const totals = sumTrades(events);
+    return [totalText(totals, "paid", partLoaded), totalText(totals, "received", partLoaded)];
+  };
+  assert.deepEqual(show([sale, { ...purchase, purchaseCostUsd: null, unpriced: "paid" }]), ["N/A", "$100.00"]);
+  assert.deepEqual(show([{ ...sale, proceedsUsd: null, unpriced: "received" }]), ["$0.00", "N/A"]);
+  assert.deepEqual(show([sale], true), ["N/A", "$100.00"]);
+  assert.deepEqual(show([sale]), ["$0.00", "$100.00"]);
+  const noPrice = mapTransactionsToTaxEvents([{ ...swap, timestamp: DAY + 86_400 }], ME, new Map(), prices);
+  assert.deepEqual(noPrice.filter((e) => e.unpriced).map((e) => [e.type, e.unpriced]), [["SELL", "received"], ["BUY", "paid"]]);
 });
 
 test("the price file gives each day its own close and never a neighbour's", () => {

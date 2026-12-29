@@ -5,7 +5,8 @@ import { csvFileName, generateCsv } from "../src/lib/csv";
 import { choiceCoverage, loadHistory, transactionsIn, yearTabs } from "../src/lib/history";
 import { mapTransactionsToTaxEvents } from "../src/lib/tax-mapper";
 import type { HeliusTransaction, WalletHistory } from "../src/lib/types";
-import { defaultTaxYear, pickerYears, readChoice, saveChoice } from "../src/lib/years";
+import { moveOldYear } from "../src/hooks/use-local-storage";
+import { defaultTaxYear, oldChoice, pickerYears, readChoice, saveChoice } from "../src/lib/years";
 import { keep } from "../src/hooks/use-history";
 import { exportNotice } from "../src/lib/export-notice";
 
@@ -108,11 +109,53 @@ test("a failure half way keeps what arrived, says so, and carries on from there"
 
   const asked = serve(all);
   const second = await loadHistory(ME, "key", first.history);
-  assert.equal(asked[0], all[2].signature);
+  assert.deepEqual(asked.slice(0, 2), [null, all[2].signature]);
   assert.deepEqual(second.history.transactions.map((t) => t.signature), all.map((t) => t.signature));
   assert.deepEqual([second.stopped, second.history.complete], [null, true]);
   assert.equal(keep(second.history, first.history), true);
   assert.equal(keep(first.history, second.history), false);
+});
+
+test("carrying on also reads what came in since, and leaves no gap when that fails", async () => {
+  const old = years();
+  serve(old, 2);
+  const part = (await loadHistory(ME, "key", null)).history;
+  assert.equal(part.transactions.length, 2);
+
+  const all = [tx("2026-03-02T00:00:00Z", 7), tx("2026-03-01T00:00:00Z", 8), ...old];
+  serve(all, 1);
+  const failed = await loadHistory(ME, "key", part);
+  assert.match(failed.stopped ?? "", /error 500/);
+  assert.deepEqual([failed.history.transactions, failed.history.complete], [part.transactions, false]);
+
+  serve(all);
+  const { history } = await loadHistory(ME, "key", failed.history);
+  assert.deepEqual(history.transactions.map((t) => t.signature), all.map((t) => t.signature));
+  assert.equal(history.complete, true);
+});
+
+test("the year and history saved by the site before the year tabs are not lost silently", () => {
+  assert.equal(readChoice(oldChoice("2023"), now), 2023);
+  assert.equal(readChoice(oldChoice("2026"), now), 2026);
+  // It saved its own default too, which must not hold back the next season.
+  assert.equal(readChoice(oldChoice("2025"), new Date("2027-02-01T00:00:00Z")), 2026);
+  for (const raw of [null, "", "junk", "2019", "2023.5"]) assert.equal(oldChoice(raw), null);
+
+  const kept = new Map([["lanatax_tax_year", "2023"], ["lanatax_history", "{}"]]);
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+      removeItem: (key: string) => void kept.delete(key),
+    },
+  });
+  moveOldYear();
+  assert.equal(readChoice(kept.get("lanatax_year_choice")!, now), 2023);
+  assert.deepEqual([kept.has("lanatax_tax_year"), kept.has("lanatax_history")], [false, true]);
+  kept.set("lanatax_tax_year", "2022");
+  moveOldYear();
+  assert.equal(readChoice(kept.get("lanatax_year_choice")!, now), 2023);
 });
 
 test("cancelling keeps what arrived", async () => {

@@ -65,6 +65,16 @@ export function saveChoice(choice: YearChoice, now: Date): string {
   return JSON.stringify({ choice, season: defaultTaxYear(now) });
 }
 
+// The site before the year tabs saved a bare year, and only in this season.
+const OLD_YEAR_SEASON = 2025;
+
+/** The year picked on the site before the year tabs, in today's form, or null. */
+export function oldChoice(raw: string | null): string | null {
+  const choice = Number(raw);
+  if (!Number.isInteger(choice) || choice < FIRST_YEAR || choice > OLD_YEAR_SEASON + 1) return null;
+  return JSON.stringify({ choice, season: OLD_YEAR_SEASON });
+}
+
 export function readChoice(raw: string | null, now: Date): YearChoice {
   const fallback = defaultTaxYear(now);
   try {

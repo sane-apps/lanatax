@@ -76,6 +76,38 @@ export async function fetchAllTransactions(
   return into;
 }
 
+/**
+ * Everything newer than what is already known, newest first. A part-loaded
+ * history can be days old, and what came in since then sits above it.
+ */
+export async function fetchNewerTransactions(
+  wallet: string,
+  apiKey: string,
+  known: HeliusTransaction[],
+  onProgress?: (progress: FetchProgress) => void,
+  signal?: AbortSignal
+): Promise<HeliusTransaction[]> {
+  const have = new Set(known.map((tx) => tx.signature));
+  const seen = new Set<string>();
+  const newer: HeliusTransaction[] = [];
+  let before: string | undefined;
+
+  while (true) {
+    const page = await fetchPage(buildUrl(wallet, apiKey, before), signal);
+    const fresh = page.filter((tx) => {
+      if (have.has(tx.signature) || seen.has(tx.signature)) return false;
+      seen.add(tx.signature);
+      return true;
+    });
+    newer.push(...estimateMissingDates(fresh.map((tx) => slim(tx, wallet))));
+    if (page.length === 0 || page.some((tx) => have.has(tx.signature))) return newer;
+    if (!fresh.length) throw new HeliusFetchError("Helius repeated a page. Load the rest to try again.");
+    before = fresh[fresh.length - 1].signature;
+    onProgress?.({ loaded: known.length + newer.length, currentPage: 0 });
+    await sleep(500, signal);
+  }
+}
+
 // Blocks have times from about here on.
 const FIRST_DATED = { slot: 40_949_556, timestamp: Date.UTC(2020, 9, 12, 5, 16, 5) / 1000 };
 const SECONDS_PER_SLOT = 0.55;

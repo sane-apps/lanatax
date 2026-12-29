@@ -124,8 +124,8 @@ export interface TaxEvent {
   valueUsd: number | null;
   /** Why the row may be ignored, or blank. */
   flag: string;
-  /** A buy or sell whose dollar amount is unknown, so totals leave it out. */
-  unpriced: boolean;
+  /** The total that leaves this buy or sell out because its dollar amount is unknown. */
+  unpriced: false | "paid" | "received";
   txSignature: string;
   description: string;
 }
