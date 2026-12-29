@@ -156,6 +156,7 @@ test("the year and history saved by the site before the year tabs are not lost s
   const setItem = localStorage.setItem;
   localStorage.setItem = () => { throw new Error("full"); };
   moveOldYear();
+  moveOldYear();
   assert.equal(kept.get("lanatax_tax_year"), "2023");
   assert.equal(readChoice(getSaved("lanatax_year_choice"), now), 2023);
   localStorage.setItem = setItem;

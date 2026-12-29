@@ -51,6 +51,7 @@ export function removeSaved(key: string): void {
 export function moveOldYear(): void {
   const old = oldChoice(getSaved(OLD_STORAGE_KEYS.TAX_YEAR));
   // With the storage full, the old year stays for the next visit to find.
+  if (unsaved.has(STORAGE_KEYS.YEAR_CHOICE)) return;
   if (old && getSaved(STORAGE_KEYS.YEAR_CHOICE) === null && !save(STORAGE_KEYS.YEAR_CHOICE, old)) return;
   removeSaved(OLD_STORAGE_KEYS.TAX_YEAR);
 }
