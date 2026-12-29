@@ -5,7 +5,7 @@ import { csvFileName, generateCsv } from "../src/lib/csv";
 import { choiceCoverage, loadHistory, transactionsIn, yearTabs } from "../src/lib/history";
 import { mapTransactionsToTaxEvents } from "../src/lib/tax-mapper";
 import type { HeliusTransaction, WalletHistory } from "../src/lib/types";
-import { moveOldYear } from "../src/hooks/use-local-storage";
+import { getSaved, moveOldYear, removeSaved } from "../src/hooks/use-local-storage";
 import { defaultTaxYear, oldChoice, pickerYears, readChoice, saveChoice } from "../src/lib/years";
 import { keep } from "../src/hooks/use-history";
 import { exportNotice } from "../src/lib/export-notice";
@@ -48,8 +48,8 @@ const deposit = (date: string, sign: 1 | -1) =>
     ],
   });
 
-/** Serves the history one transaction a page, and fails from page `failAt` on. */
-function serve(all: HeliusTransaction[], failAt = Infinity) {
+/** Serves the history `size` transactions a page, and fails from page `failAt` on. */
+function serve(all: HeliusTransaction[], failAt = Infinity, size = 1) {
   const asked: (string | null)[] = [];
   globalThis.fetch = (async (input: string, init?: RequestInit) => {
     if (init?.method === "POST") return new Response(JSON.stringify({ result: [] }));
@@ -57,7 +57,7 @@ function serve(all: HeliusTransaction[], failAt = Infinity) {
     asked.push(before);
     if (asked.length > failAt) return new Response("", { status: 500 });
     const at = before ? all.findIndex((t) => t.signature === before) + 1 : 0;
-    return new Response(JSON.stringify(all.slice(at, at + 1)));
+    return new Response(JSON.stringify(all.slice(at, at + size)));
   }) as typeof fetch;
   return asked;
 }
@@ -128,10 +128,13 @@ test("carrying on also reads what came in since, and leaves no gap when that fai
   assert.match(failed.stopped ?? "", /error 500/);
   assert.deepEqual([failed.history.transactions, failed.history.complete], [part.transactions, false]);
 
-  serve(all);
-  const { history } = await loadHistory(ME, "key", failed.history);
-  assert.deepEqual(history.transactions.map((t) => t.signature), all.map((t) => t.signature));
-  assert.equal(history.complete, true);
+  // Pages of four also hold older transactions, below the known ones.
+  for (const size of [1, 2, 3, 4, 5, 100]) {
+    serve(all, Infinity, size);
+    const { history } = await loadHistory(ME, "key", failed.history);
+    assert.deepEqual(history.transactions.map((t) => t.signature), all.map((t) => t.signature));
+    assert.equal(history.complete, true);
+  }
 });
 
 test("the year and history saved by the site before the year tabs are not lost silently", () => {
@@ -150,6 +153,13 @@ test("the year and history saved by the site before the year tabs are not lost s
       removeItem: (key: string) => void kept.delete(key),
     },
   });
+  const setItem = localStorage.setItem;
+  localStorage.setItem = () => { throw new Error("full"); };
+  moveOldYear();
+  assert.equal(kept.get("lanatax_tax_year"), "2023");
+  assert.equal(readChoice(getSaved("lanatax_year_choice"), now), 2023);
+  localStorage.setItem = setItem;
+  removeSaved("lanatax_year_choice"); // a new visit
   moveOldYear();
   assert.equal(readChoice(kept.get("lanatax_year_choice")!, now), 2023);
   assert.deepEqual([kept.has("lanatax_tax_year"), kept.has("lanatax_history")], [false, true]);

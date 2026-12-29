@@ -94,13 +94,15 @@ export async function fetchNewerTransactions(
 
   while (true) {
     const page = await fetchPage(buildUrl(wallet, apiKey, before), signal);
-    const fresh = page.filter((tx) => {
+    // Older ones below the last known are left for the caller, in their order.
+    const lastKnown = page.findLastIndex((tx) => have.has(tx.signature));
+    const fresh = (lastKnown < 0 ? page : page.slice(0, lastKnown)).filter((tx) => {
       if (have.has(tx.signature) || seen.has(tx.signature)) return false;
       seen.add(tx.signature);
       return true;
     });
     newer.push(...estimateMissingDates(fresh.map((tx) => slim(tx, wallet))));
-    if (page.length === 0 || page.some((tx) => have.has(tx.signature))) return newer;
+    if (page.length === 0 || lastKnown >= 0) return newer;
     if (!fresh.length) throw new HeliusFetchError("Helius repeated a page. Load the rest to try again.");
     before = fresh[fresh.length - 1].signature;
     onProgress?.({ loaded: known.length + newer.length, currentPage: 0 });
