@@ -9,7 +9,7 @@ const PRODUCTS = [
     name: "SaneBar",
     icon: "/icons/sanebar-icon.png",
     url: "https://sanebar.com/?ref=lanatax",
-    description: "Hide YouTube Shorts, Reels and endless feeds in Safari on Mac, iPhone and iPad. $4.99 once on the App Store.",
+    description: "Hide YouTube Shorts, Reels and endless feeds in Safari on Mac, iPhone and iPad.",
   },
   {
     name: "SaneClip",
